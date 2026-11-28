@@ -95,8 +95,18 @@ final class ChatServiceTests: XCTestCase {
             )
         }
 
-        // Give the send a moment to start streaming
-        try await Task.sleep(nanoseconds: 50_000_000) // 50 ms
+        // Wait until the stream is actually open. A fixed 50ms sleep raced on
+        // slow CI runners: stop() ran before streaming began, the stream then
+        // opened with nobody to finish it, and the test hung forever.
+        var waited: UInt64 = 0
+        while externalContinuation == nil {
+            guard waited < 5_000_000_000 else {
+                XCTFail("Stream was never opened")
+                break
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+            waited += 10_000_000
+        }
 
         // Stop while streaming
         service.stop()
