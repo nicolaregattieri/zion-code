@@ -84,12 +84,18 @@ final class SymbolIndexerIncrementalTests: XCTestCase {
         // Inject FS event
         await indexer.fileDidChange(file0)
 
-        // Wait 300ms (200ms debounce + 100ms buffer)
-        try await Task.sleep(nanoseconds: 300_000_000)
+        // Debounce is 200ms. Poll up to 3s instead of one fixed 300ms
+        // sleep, so a slow CI runner doesn't fail the test.
+        var syms = try await db.symbolsForFile(file0.path)
+        var waited: UInt64 = 0
+        while syms.count < 3 && waited < 3_000_000_000 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            waited += 50_000_000
+            syms = try await db.symbolsForFile(file0.path)
+        }
 
-        let syms = try await db.symbolsForFile(file0.path)
         XCTAssertGreaterThanOrEqual(syms.count, 3,
-            "After 300ms, reparse should have added extra0 — got \(syms.count) symbols")
+            "After the debounce, reparse should have added extra0 — got \(syms.count) symbols")
     }
 
     // 3. Saving an unchanged file must NOT call the scanner.

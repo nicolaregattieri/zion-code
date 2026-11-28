@@ -10,7 +10,9 @@ final class RAGIndexerDeltaTests: XCTestCase {
         let repo = URL(fileURLWithPath: "/tmp/zion-delta-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         let store = try RAGStore(repoURL: repo)
-        let embedder = NLContextualEmbeddingProvider()
+        // Stub embedder: the delta logic under test must not depend on
+        // whether the runner has NLContextualEmbedding assets downloaded.
+        let embedder = AlwaysReadyEmbedder()
         let indexer = RAGIndexer(store: store, embedder: embedder)
         return (indexer, repo, store)
     }
@@ -53,4 +55,15 @@ final class RAGIndexerDeltaTests: XCTestCase {
         await store.close()
         try? FileManager.default.removeItem(at: repo)
     }
+}
+
+/// Always-ready embedder that returns constant vectors, so these tests
+/// exercise `processDelta` itself instead of the machine's NL assets.
+private struct AlwaysReadyEmbedder: EmbeddingProvider {
+    let dim: Int = Constants.RAG.embeddingDim
+    let backendID: String = "test-always-ready"
+    func embed(_ texts: [String]) async throws -> [[Float]] {
+        texts.map { _ in [Float](repeating: 0.1, count: dim) }
+    }
+    func ready() async -> Bool { true }
 }

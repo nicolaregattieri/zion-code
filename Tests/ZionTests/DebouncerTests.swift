@@ -16,12 +16,14 @@ final class DebouncerTests: XCTestCase {
     }
 
     func testRescheduleCancelsPrior() async throws {
-        let debouncer = Debouncer(interval: 100_000_000) // 100ms
+        // Wide interval vs. the 20ms gap so a slow CI runner can't let the
+        // first closure fire before the reschedule.
+        let debouncer = Debouncer(interval: 500_000_000) // 500ms
         var fired = 0
         debouncer.schedule { fired += 1 }
         try await Task.sleep(nanoseconds: 20_000_000)
         debouncer.schedule { fired += 1 } // reschedules — prior should cancel
-        try await Task.sleep(nanoseconds: 200_000_000)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
 
         XCTAssertEqual(fired, 1, "Only the latest scheduled closure should fire")
     }
