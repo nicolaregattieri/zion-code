@@ -56,6 +56,20 @@ private actor StreamBridge {
         }
     }
 
+    /// Waits until the runner has opened the stream. Events yielded before
+    /// that are silently dropped, and the runner then waits forever.
+    func waitUntilReady(timeoutNanos: UInt64 = 5_000_000_000) async throws {
+        var waited: UInt64 = 0
+        while continuation == nil {
+            guard waited < timeoutNanos else {
+                XCTFail("Stream was never opened")
+                return
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+            waited += 10_000_000
+        }
+    }
+
     func yield(_ event: CLIStreamEvent) {
         continuation?.yield(event)
     }
@@ -151,6 +165,7 @@ final class CLIRelayRunnerTests: XCTestCase {
         }
 
         // Yield first event, then cancel.
+        try await bridge.waitUntilReady()
         await bridge.yield(.textDelta("partial..."))
         await cancel.cancel()
 

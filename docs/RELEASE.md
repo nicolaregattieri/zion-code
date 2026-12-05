@@ -26,6 +26,40 @@ That's it. The script handles everything else.
 
 ---
 
+## Releasing from GitHub Actions (no local Mac needed)
+
+`.github/workflows/release.yml` runs `scripts/release.sh` on a GitHub macOS runner.
+
+```bash
+# 1. Bump the version in scripts/make-app.sh via a PR and merge it (same as above).
+# 2. Tag the merge commit on master and push the tag:
+git checkout master && git pull
+git tag v2.1.11 && git push origin v2.1.11
+```
+
+The tag must equal `v` + `CFBundleShortVersionString` from `scripts/make-app.sh`, or the run stops before building. The run tests, builds, signs, notarizes the app and the DMG, Sparkle-signs the DMG, checks that signature against `SUPublicEDKey`, publishes the GitHub Release with `Zion.dmg` + `appcast.xml`, and calls the Vercel deploy hook. The Highlights section of the release notes is still written by hand afterwards (see Release Notes Style).
+
+**Dry run:** Actions → Release → Run workflow. Same steps, nothing is published; the DMG and appcast are kept as a run artifact for 7 days. Use it once after adding the secrets.
+
+**Approval per release (optional):** Settings → Environments → `release` → Required reviewers → add yourself. Every tag run then waits for your approval before it starts.
+
+### Secrets (Settings → Secrets and variables → Actions → Repository secrets)
+
+`gh secret set NAME -R nicolaregattieri/zion-code` asks for the value without echoing it; piping a file into it also works.
+
+| Secret | What it is | How to get it on your Mac |
+|--------|-----------|---------------------------|
+| `MACOS_CERT_P12_BASE64` | Developer ID Application certificate **with its private key**, base64 | Keychain Access → login → My Certificates → "Developer ID Application: …" → right-click → Export → `.p12` with a password. Then `base64 -i ~/Desktop/zion-devid.p12 \| gh secret set MACOS_CERT_P12_BASE64 -R nicolaregattieri/zion-code` and delete the `.p12`. |
+| `MACOS_CERT_PASSWORD` | The password you chose for that `.p12` | `gh secret set MACOS_CERT_PASSWORD -R nicolaregattieri/zion-code` |
+| `APPLE_ID` | Apple ID email of the developer account | `gh secret set APPLE_ID -R nicolaregattieri/zion-code` |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for notarization (not your Apple ID password) | account.apple.com → Sign-In and Security → App-Specific Passwords → generate one named `zion-ci`, then `gh secret set APPLE_APP_SPECIFIC_PASSWORD -R nicolaregattieri/zion-code` |
+| `SPARKLE_ED_PRIVATE_KEY` | Sparkle EdDSA private key (base64 text) | Copy it from Bitwarden (Sparkle entry), or export from Keychain with Sparkle's `bin/generate_keys -x ~/Desktop/sparkle.key` (same tarball as `sign_update`), then `gh secret set SPARKLE_ED_PRIVATE_KEY -R nicolaregattieri/zion-code < ~/Desktop/sparkle.key` and delete the file. The workflow refuses a key that doesn't match `SUPublicEDKey`. |
+| `VERCEL_DEPLOY_HOOK` | Optional. Vercel deploy hook URL | The value in your `.zion-release.local`, or Vercel → project → Settings → Git → Deploy Hooks. `gh secret set VERCEL_DEPLOY_HOOK -R nicolaregattieri/zion-code` |
+
+The team ID for notarization is read from the certificate name, so it needs no secret. The workflow imports everything into a throwaway keychain and deletes it (and the key file) at the end of the run.
+
+---
+
 ## What the Script Does
 
 `scripts/release.sh` runs 6 build/release steps, plus an optional upload step:

@@ -66,7 +66,9 @@ chflags hidden "$MOUNT_POINT/.fseventsd" 2>/dev/null || true
 
 # Style with AppleScript
 echo "Applying styling..."
-osascript <<APPLESCRIPT
+# Finder styling is cosmetic. On a CI runner Finder automation can be denied,
+# so a failure here leaves a plain (still valid) DMG instead of aborting.
+if ! osascript <<APPLESCRIPT
 tell application "Finder"
     tell disk "$VOLUME_NAME"
         open
@@ -105,6 +107,9 @@ tell application "Finder"
     end tell
 end tell
 APPLESCRIPT
+then
+    echo "WARNING: Finder styling failed; the DMG will use the default window layout."
+fi
 
 sync
 sleep 2

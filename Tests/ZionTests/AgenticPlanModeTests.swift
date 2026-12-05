@@ -128,8 +128,9 @@ final class AgenticPlanModeTests: XCTestCase {
             await gate.waitForApprovalIfNeeded(currentStep: 1)
         }
 
-        // Give the task time to enter the continuation
-        try await Task.sleep(nanoseconds: 50_000_000)
+        // Wait until the gate is actually waiting. approve() before that is
+        // a no-op, which left the wait hanging forever on slow CI runners.
+        try await waitUntilAwaitingApproval(gate)
 
         // Approve
         await gate.approve(withTier: .workspaceWrite)
@@ -154,7 +155,7 @@ final class AgenticPlanModeTests: XCTestCase {
             await gate.waitForApprovalIfNeeded(currentStep: 1)
         }
 
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntilAwaitingApproval(gate)
 
         await gate.reject()
 
@@ -261,5 +262,19 @@ final class AgenticPlanModeTests: XCTestCase {
         XCTAssertTrue(result.cancelled)
         // Phase 2 must NOT have run — runner called only once
         XCTAssertEqual(mockRunner.callCount, 1, "Phase 2 must not run after rejection")
+    }
+}
+
+/// Polls until the gate has entered `.awaitingApproval` (its continuation is
+/// set in the same actor turn), failing after 5s instead of hanging.
+private func waitUntilAwaitingApproval(_ gate: PlanModeGate) async throws {
+    var waited: UInt64 = 0
+    while await gate.status != .awaitingApproval {
+        guard waited < 5_000_000_000 else {
+            XCTFail("Gate never started waiting for approval")
+            return
+        }
+        try await Task.sleep(nanoseconds: 10_000_000)
+        waited += 10_000_000
     }
 }

@@ -1,0 +1,225 @@
+name: Release
+
+# Full release on a GitHub macOS runner, so shipping doesn't need Nic's Mac.
+#
+# - Push a tag vX.Y.Z (matching CFBundleShortVersionString in
+#   scripts/make-app.sh): tests, builds, Developer ID signs, notarizes, makes
+#   the DMG, Sparkle-signs it, publishes the GitHub Release + appcast and
+#   pings the Vercel deploy hook. This is ./scripts/release.sh upload.
+# - Run manually (Actions > Release > Run workflow): the same steps without
+#   publishing anything. Use it to check the secrets. The DMG and appcast are
+#   kept as a run artifact for 7 days.
+# - Pull requests that touch the release scripts: a dry run with no secrets
+#   (unsigned build, DMG, Sparkle sign/verify with a throwaway key).
+#
+# Secrets (Settings > Secrets and variables > Actions) are listed in
+# docs/RELEASE.md under "Releasing from GitHub Actions".
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/workflows/release.yml"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SPARKLE_VERSION: "2.8.1"
+  SPARKLE_SHA256: "5cddb7695674ef7704268f38eccaee80e3accbf19e61c1689efff5b6116d85be"
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Sparkle tools
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/sparkle.tar.xz" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/sparkle.tar.xz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/sparkle"
+          tar xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+          echo "ZION_SPARKLE_BIN=$RUNNER_TEMP/sparkle/bin" >> "$GITHUB_ENV"
+
+      - name: Build app (unsigned)
+        run: ./scripts/make-app.sh
+
+      - name: Make DMG
+        run: ./scripts/make-dmg.sh
+
+      # Proves the key-file path used by real releases works end to end:
+      # Sparkle's sign_update with --ed-key-file, then our own check of the
+      # signature against the matching public key.
+      - name: Sparkle sign + verify with a throwaway key
+        run: |
+          KEY="$RUNNER_TEMP/throwaway-sparkle-key"
+          PUB=$(swift scripts/sparkle-key.swift generate "$KEY")
+          DERIVED=$(swift scripts/sparkle-key.swift public-key "$KEY")
+          [ "$PUB" = "$DERIVED" ] || { echo "public-key derivation mismatch"; exit 1; }
+          OUT=$("$ZION_SPARKLE_BIN/sign_update" --ed-key-file "$KEY" dist/Zion.dmg)
+          echo "$OUT"
+          SIG=$(echo "$OUT" | grep -o 'sparkle:edSignature="[^"]*"' | cut -d'"' -f2)
+          swift scripts/sparkle-key.swift verify dist/Zion.dmg "$SIG" "$PUB"
+          rm -f "$KEY"
+
+  release:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 90
+    # Add yourself as a required reviewer on this environment
+    # (Settings > Environments > release) to approve each release by hand.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # release notes are built from commits since the last tag
+
+      - name: Decide publish vs. dry run
+        id: mode
+        run: |
+          VERSION=$(grep -A1 '<key>CFBundleShortVersionString</key>' scripts/make-app.sh | grep -o '<string>[^<]*' | sed 's/<string>//')
+          echo "Version in scripts/make-app.sh: $VERSION"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            if [ "${GITHUB_REF_NAME}" != "v$VERSION" ]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match v$VERSION from scripts/make-app.sh. Bump the version in a PR first."
+              exit 1
+            fi
+            echo "upload=upload" >> "$GITHUB_OUTPUT"
+            echo "Publishing v$VERSION"
+          else
+            echo "upload=" >> "$GITHUB_OUTPUT"
+            echo "Manual run: build, sign and notarize only. Nothing is published."
+          fi
+
+      - name: Check secrets
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          missing=""
+          for name in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD SPARKLE_ED_PRIVATE_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing (see docs/RELEASE.md)"
+            exit 1
+          fi
+          [ -n "$VERCEL_DEPLOY_HOOK" ] || echo "::warning::VERCEL_DEPLOY_HOOK not set; the website won't be redeployed."
+
+      - name: Import Developer ID certificate
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/zion-release.keychain-db"
+          KC_PW=$(openssl rand -hex 24)
+          security create-keychain -p "$KC_PW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PW" "$KC"
+
+          P12="$RUNNER_TEMP/cert.p12"
+          echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$P12"
+          security import "$P12" -k "$KC" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$P12"
+
+          # Intermediate CA, in case the .p12 only holds the leaf certificate.
+          curl -sSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer \
+            && security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KC" || echo "::warning::Could not add the Developer ID G2 intermediate"
+
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+
+          IDENTITY=$(security find-identity -v -p codesigning "$KC" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::No 'Developer ID Application' identity in the .p12"
+            exit 1
+          fi
+          TEAM_ID=$(echo "$IDENTITY" | grep -o '([A-Z0-9]*)$' | tr -d '()')
+          echo "Signing identity: $IDENTITY (team $TEAM_ID)"
+          {
+            echo "ZION_KEYCHAIN=$KC"
+            echo "CODESIGN_IDENTITY=$IDENTITY"
+            echo "APPLE_TEAM_ID=$TEAM_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: Store notarization credentials
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          xcrun notarytool store-credentials zion-ci-notary \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --keychain "$ZION_KEYCHAIN"
+          {
+            echo "NOTARY_KEYCHAIN_PROFILE=zion-ci-notary"
+            echo "NOTARY_KEYCHAIN=$ZION_KEYCHAIN"
+          } >> "$GITHUB_ENV"
+
+      - name: Install Sparkle tools
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/sparkle.tar.xz" \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          echo "$SPARKLE_SHA256  $RUNNER_TEMP/sparkle.tar.xz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/sparkle"
+          tar xf "$RUNNER_TEMP/sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
+          echo "ZION_SPARKLE_BIN=$RUNNER_TEMP/sparkle/bin" >> "$GITHUB_ENV"
+
+      # Refuse to sign with a key that doesn't match SUPublicEDKey in the
+      # app: every user's update would fail its signature check.
+      - name: Load Sparkle key and match it to SUPublicEDKey
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          KEY="$RUNNER_TEMP/sparkle-ed-key"
+          (umask 077 && printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$KEY")
+          EXPECTED=$(grep -A1 '<key>SUPublicEDKey</key>' scripts/make-app.sh | grep -o '<string>[^<]*' | sed 's/<string>//')
+          ACTUAL=$(swift scripts/sparkle-key.swift public-key "$KEY")
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::SPARKLE_ED_PRIVATE_KEY does not match SUPublicEDKey ($EXPECTED). Use the key from Bitwarden."
+            exit 1
+          fi
+          echo "Sparkle key matches SUPublicEDKey."
+          echo "SPARKLE_ED_KEY_FILE=$KEY" >> "$GITHUB_ENV"
+
+      - name: Release
+        env:
+          CI: "true"
+          NSUnbufferedIO: "YES"
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: ./scripts/release.sh ${{ steps.mode.outputs.upload }}
+
+      - name: Keep DMG and appcast
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zion-release
+          path: |
+            dist/Zion.dmg
+            dist/appcast.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Clean up keychain and key
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/sparkle-ed-key" "$RUNNER_TEMP/cert.p12"
+          [ -n "${ZION_KEYCHAIN:-}" ] && security delete-keychain "$ZION_KEYCHAIN" || true

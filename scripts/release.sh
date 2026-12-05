@@ -25,6 +25,12 @@ set -euo pipefail
 #       export CODESIGN_IDENTITY="Developer ID Application: Your Name"
 #       export NOTARY_KEYCHAIN_PROFILE="your-notary-profile"
 #   - gh CLI authenticated as repo owner (for upload)
+#
+# CI (.github/workflows/release.yml) runs this same script on a GitHub macOS
+# runner. It sets these extra variables, which are all optional locally:
+#   NOTARY_KEYCHAIN      keychain that holds NOTARY_KEYCHAIN_PROFILE
+#   SPARKLE_ED_KEY_FILE  Sparkle private key file instead of the Keychain
+#   CI                   when set, a failing test run aborts instead of asking
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
@@ -61,6 +67,12 @@ DOWNLOAD_BASE="https://github.com/$GITHUB_REPO/releases/download"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 NOTARY_KEYCHAIN_PROFILE="${NOTARY_KEYCHAIN_PROFILE:-}"
 ENABLE_APPLE_NOTARIZATION=0
+NOTARY_KEYCHAIN="${NOTARY_KEYCHAIN:-}"
+NOTARY_ARGS=(--keychain-profile "$NOTARY_KEYCHAIN_PROFILE")
+if [ -n "$NOTARY_KEYCHAIN" ]; then
+    NOTARY_ARGS+=(--keychain "$NOTARY_KEYCHAIN")
+fi
+SPARKLE_ED_KEY_FILE="${SPARKLE_ED_KEY_FILE:-}"
 
 if [ "$CODESIGN_IDENTITY" != "-" ] && [ -n "$NOTARY_KEYCHAIN_PROFILE" ]; then
     ENABLE_APPLE_NOTARIZATION=1
@@ -97,6 +109,10 @@ fi
 echo ""
 echo "=== Pre-flight: Running tests ==="
 if ! swift test --quiet 2>&1; then
+    if [ -n "${CI:-}" ]; then
+        echo "ERROR: Tests failed. Aborting release (non-interactive CI run)."
+        exit 1
+    fi
     echo "WARNING: Tests failed. Continue anyway? (y/N)"
     read -r ans
     case "$ans" in
@@ -125,7 +141,7 @@ if [ "$ENABLE_APPLE_NOTARIZATION" -eq 1 ]; then
     echo "=== Step 2/6: Notarizing Zion.app ==="
     rm -f "$ZIP_PATH"
     ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
-    xcrun notarytool submit "$ZIP_PATH" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait
+    xcrun notarytool submit "$ZIP_PATH" "${NOTARY_ARGS[@]}" --wait
     xcrun stapler staple "$APP_PATH"
     spctl -a -t exec -vv "$APP_PATH"
 else
@@ -141,14 +157,18 @@ if [ "$ENABLE_APPLE_NOTARIZATION" -eq 1 ]; then
     echo ""
     echo "=== Step 4/6: Signing and notarizing Zion.dmg ==="
     codesign --force --sign "$CODESIGN_IDENTITY" --timestamp "$DMG_PATH"
-    xcrun notarytool submit "$DMG_PATH" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait
+    xcrun notarytool submit "$DMG_PATH" "${NOTARY_ARGS[@]}" --wait
     xcrun stapler staple "$DMG_PATH"
 fi
 
 # --- Step 5: Sign DMG with EdDSA ---
 echo ""
 echo "=== Step 5/6: Signing DMG for Sparkle ==="
-SIGN_OUTPUT=$("$SPARKLE_BIN/sign_update" "$DMG_PATH")
+if [ -n "$SPARKLE_ED_KEY_FILE" ]; then
+    SIGN_OUTPUT=$("$SPARKLE_BIN/sign_update" --ed-key-file "$SPARKLE_ED_KEY_FILE" "$DMG_PATH")
+else
+    SIGN_OUTPUT=$("$SPARKLE_BIN/sign_update" "$DMG_PATH")
+fi
 echo "$SIGN_OUTPUT"
 
 # Parse signature and length from sign_update output
@@ -159,6 +179,12 @@ if [ -z "$ED_SIGNATURE" ] || [ -z "$DMG_LENGTH" ]; then
     echo "ERROR: Failed to parse signature from sign_update output"
     exit 1
 fi
+
+# Check the signature against the SUPublicEDKey shipped inside the app, the
+# same check Sparkle runs on users' Macs. A wrong key would otherwise only
+# show up as every user's update failing.
+SU_PUBLIC_KEY=$(defaults read "$APP_PATH/Contents/Info" SUPublicEDKey)
+swift "$ROOT_DIR/scripts/sparkle-key.swift" verify "$DMG_PATH" "$ED_SIGNATURE" "$SU_PUBLIC_KEY"
 
 # --- Step 6: Generate appcast.xml ---
 echo ""
