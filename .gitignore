@@ -43,6 +43,7 @@ scripts/*
 !scripts/make-app.sh
 !scripts/make-dmg.sh
 !scripts/release.sh
+!scripts/sparkle-key.swift
 dist/
 docs/NTFY-QA-CHECKLIST.md
 docs/ZION-CENTRAL.md
