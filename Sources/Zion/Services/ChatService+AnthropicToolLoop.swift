@@ -42,8 +42,13 @@ extension ChatService {
         await MCPClientPool.shared.warmFromDisk()
         let toolDescriptors = await self.toolDescriptorsForTurn()
         let toolNames = Set(toolDescriptors.map { $0.name })
-        let turnPayload = Self.payloadAppendingSystem(payload, Self.workspaceGuidance(toolNames: toolNames))
-        let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames)
+        let browserTools = await MCPClientPool.shared.toolNames(ofServer: BrowserBridge.serverID)
+        let browserToolCount = browserTools.count
+        let turnPayload = Self.payloadAppendingSystem(
+            payload,
+            Self.workspaceGuidance(toolNames: toolNames) + Self.browserGuidance(browserToolCount: browserToolCount)
+        )
+        let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames) && browserToolCount == 0
             ? Self.maxToolLoopRounds
             : Self.workspaceMaxToolLoopRounds
         await self.surfaceMCPWarmErrorsIfAny()
@@ -136,7 +141,11 @@ extension ChatService {
                 let result: String
                 let isError: Bool
                 let argsJSON = (try? JSONSerialization.data(withJSONObject: call.args)) ?? Data("{}".utf8)
-                if WorkspaceTools.allNames.contains(call.name), toolNames.contains(call.name) {
+                if browserTools.contains(call.name) {
+                    let outcome = await self.runBrowserTool(name: call.name, argsJSON: argsJSON)
+                    result = outcome.output
+                    isError = !outcome.success
+                } else if WorkspaceTools.allNames.contains(call.name), toolNames.contains(call.name) {
                     let outcome = await self.runWorkspaceTool(name: call.name, argsJSON: argsJSON)
                     result = outcome.output
                     isError = !outcome.success

@@ -45,7 +45,38 @@ actor MCPClientPool {
             toolToServer.removeAll()
         }
         let servers = Self.readServersFromDisk()
+        await stopServersNoLongerEnabled(servers)
         await warmServers(servers, forceReload: false)
+    }
+
+    /// A server switched off (or removed) in the registry since the last warm
+    /// keeps running otherwise, and its tools stay visible to the model.
+    private func stopServersNoLongerEnabled(_ servers: [MCPServerConfig]) async {
+        let enabled = Dictionary(
+            servers.filter { !$0.disabled }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for (id, proc) in processes {
+            let running = proc.config
+            if let wanted = enabled[id], wanted.command == running.command, wanted.args == running.args {
+                continue
+            }
+            await proc.terminate()
+            processes.removeValue(forKey: id)
+            toolToServer = toolToServer.filter { $0.value != id }
+        }
+    }
+
+    /// Tool names a running server advertises; empty when it is not running.
+    func toolNames(ofServer id: String) -> Set<String> {
+        Set(toolToServer.filter { $0.value == id }.keys)
+    }
+
+    /// Package runners (npx, uvx…) may download the server on first launch,
+    /// which takes longer than starting an installed binary.
+    static func launchTimeout(for config: MCPServerConfig) -> Double {
+        let runner = (config.command as NSString).lastPathComponent
+        return ["npx", "uvx", "bunx", "pipx", "pnpx"].contains(runner) ? 60 : 10
     }
 
     private func warmServers(_ servers: [MCPServerConfig], forceReload: Bool) async {
@@ -59,7 +90,7 @@ actor MCPClientPool {
                 // install, broken stdio handshake) blocks the whole
                 // turn — and, worse, hangs `swift test` in CI when a
                 // test environment runs warm.
-                try await Self.withTimeout(seconds: 10) {
+                try await Self.withTimeout(seconds: Self.launchTimeout(for: config)) {
                     try await proc.launch()
                     _ = try await proc.loadAdvertisedTools()
                 }

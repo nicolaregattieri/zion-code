@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Pre-flight chip row anchored above the composer. Three menu-style chips
@@ -19,6 +20,9 @@ struct ChatPreflightChipRow: View {
     /// Same key Settings → Local LLM writes, so both stay in sync.
     @AppStorage(ChatService.localToolLoopFlagKey) private var localToolsEnabled: Bool = true
     @AppStorage(UserDefaultsKeys.AI.provider) private var providerRaw: String = AIProvider.none.rawValue
+    /// Browser (browser-use in the user's Chrome). Lives in ~/.zion/mcp.json,
+    /// so it is read on appear rather than kept in UserDefaults.
+    @State private var browserState: BrowserBridge.State = .off
 
     enum PreflightMode: String, CaseIterable, Identifiable {
         case ask, edit, execute
@@ -95,7 +99,79 @@ struct ChatPreflightChipRow: View {
             if showsToolsChip {
                 toolsChip
             }
+            browserChip
         }
+        .task { browserState = BrowserBridge.state() }
+    }
+
+    private var browserChip: some View {
+        Menu {
+            if browserState == .notInstalled {
+                Text(L10n("chat.preflight.browser.notInstalled.hint"))
+                Button(L10n("chat.preflight.browser.copyInstall")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(BrowserBridge.installCommand, forType: .string)
+                }
+                Button(L10n("chat.preflight.browser.checkAgain")) {
+                    browserState = BrowserBridge.state()
+                }
+            } else {
+                Button {
+                    setBrowser(true)
+                } label: {
+                    if browserState == .on {
+                        Label(L10n("chat.preflight.browser.on"), systemImage: "checkmark")
+                    } else {
+                        Text(L10n("chat.preflight.browser.on"))
+                    }
+                }
+                Button {
+                    setBrowser(false)
+                } label: {
+                    if browserState == .off {
+                        Label(L10n("chat.preflight.browser.off"), systemImage: "checkmark")
+                    } else {
+                        Text(L10n("chat.preflight.browser.off"))
+                    }
+                }
+            }
+            Divider()
+            Button(L10n("chat.preflight.browser.setupChrome")) { openChromeSetup() }
+            Text(L10n("chat.preflight.browser.hint"))
+        } label: {
+            chipLabel(
+                prefix: L10n("chat.preflight.browser"),
+                value: L10n(browserValueKey),
+                tint: browserState == .on ? Color.blue.opacity(0.15) : .clear
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n("chat.preflight.browser.hint"))
+    }
+
+    private var browserValueKey: String {
+        switch browserState {
+        case .on: return "chat.preflight.browser.on"
+        case .off: return "chat.preflight.browser.off"
+        case .notInstalled: return "chat.preflight.browser.notInstalled"
+        }
+    }
+
+    private func setBrowser(_ enabled: Bool) {
+        browserState = (try? BrowserBridge.setEnabled(enabled)) ?? BrowserBridge.state()
+        // Start (or stop) the server now, so the next message does not wait
+        // for browser-use to boot.
+        Task { await MCPClientPool.shared.warmFromDisk() }
+    }
+
+    /// chrome://inspect only opens from inside Chrome, so hand it to Chrome.
+    private func openChromeSetup() {
+        guard let url = URL(string: BrowserBridge.chromeSetupURL),
+              let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: BrowserBridge.chromeBundleID)
+        else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: chrome, configuration: NSWorkspace.OpenConfiguration())
     }
 
     /// The Tools switch only changes the local model's chat; cloud
