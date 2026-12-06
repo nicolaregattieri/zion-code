@@ -27,6 +27,10 @@ struct ChatPreflightChipRow: View {
     @AppStorage(WebSearchSettings.engineKey) private var engineRaw: String = ""
     @AppStorage(WebSearchSettings.enabledKey) private var webEnabled: Bool = true
     @Environment(\.openSettings) private var openSettings
+    /// Voice chip: which voice reads answers, and whether it reads by itself.
+    @AppStorage(VoiceSettings.providerKey) private var voiceProviderRaw: String = VoiceSettings.Provider.system.rawValue
+    @AppStorage(VoiceSettings.mlxPresetKey) private var voicePresetID: String = VoiceSettings.presets[0].id
+    @AppStorage(VoiceSettings.autoReadKey) private var voiceAutoRead: Bool = false
 
     enum PreflightMode: String, CaseIterable, Identifiable {
         case ask, edit, execute
@@ -107,6 +111,7 @@ struct ChatPreflightChipRow: View {
                 .opacity(isOffline ? 0.5 : 1)
             browserChip
                 .opacity(isOffline ? 0.5 : 1)
+            voiceChip
             if isOffline {
                 offlineChip
             }
@@ -118,6 +123,77 @@ struct ChatPreflightChipRow: View {
     }
 
     private var isOffline: Bool { NetworkStatus.shared.isOffline }
+
+    private var voiceProvider: VoiceSettings.Provider {
+        VoiceSettings.Provider(rawValue: voiceProviderRaw) ?? .system
+    }
+
+    private var voiceChip: some View {
+        let mlxInstalled = MLXAudioServer.isInstalled
+        return Menu {
+            Button {
+                voiceProviderRaw = VoiceSettings.Provider.system.rawValue
+            } label: {
+                if voiceProvider == .system {
+                    Label(L10n("voice.provider.system"), systemImage: "checkmark")
+                } else {
+                    Text(L10n("voice.provider.system"))
+                }
+            }
+            Section(L10n(mlxInstalled ? "voice.provider.mlx" : "voice.provider.mlx.notInstalled")) {
+                ForEach(VoiceSettings.presets) { preset in
+                    Button {
+                        voicePresetID = preset.id
+                        voiceProviderRaw = VoiceSettings.Provider.mlxAudio.rawValue
+                    } label: {
+                        let name = "\(preset.label) · \(L10n(preset.noteKey))"
+                        if voiceProvider == .mlxAudio && voicePresetID == preset.id {
+                            Label(name, systemImage: "checkmark")
+                        } else {
+                            Text(name)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button {
+                voiceAutoRead.toggle()
+            } label: {
+                if voiceAutoRead {
+                    Label(L10n("voice.autoRead"), systemImage: "checkmark")
+                } else {
+                    Text(L10n("voice.autoRead"))
+                }
+            }
+            if SpeechOutputService.shared.speakingID != nil {
+                Button(L10n("voice.stopReading")) { SpeechOutputService.shared.stop() }
+            }
+            Divider()
+            if !mlxInstalled {
+                Button(L10n("voice.copyInstall")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(MLXAudioServer.installCommand, forType: .string)
+                }
+            }
+            Button(L10n("voice.moreOptions")) {
+                openSettings()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    NotificationCenter.default.post(name: .openZionTalksSettings, object: nil)
+                }
+            }
+            Text(L10n("voice.chip.hint"))
+        } label: {
+            chipLabel(
+                prefix: L10n("voice.chip"),
+                value: VoiceSettings.chipValue + (voiceAutoRead ? " · " + L10n("voice.chip.auto") : ""),
+                tint: voiceAutoRead ? Color.purple.opacity(0.15) : .clear
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n("voice.chip.hint"))
+    }
 
     /// Shows while the Mac has no internet. The chat keeps working with the
     /// local model and the project's files; web tools come back on their own.

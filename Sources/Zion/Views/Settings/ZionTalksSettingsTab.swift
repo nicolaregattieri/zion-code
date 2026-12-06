@@ -148,6 +148,7 @@ struct ZionTalksSettingsTab: View {
                 SkillsSettingsSection()
                 MCPServersSettingsSection()
                 WebSearchSettingsSection()
+                VoiceSettingsSection()
                 ContextBudgetSection()
                 UsageSettingsSection()
 
