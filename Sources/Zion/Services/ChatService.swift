@@ -1138,7 +1138,9 @@ final class ChatService {
         let threadID = activeThreadID
 
         // Mark the local server as in-use so the idle watchdog will not
-        // SIGTERM it mid-conversation. Reset on every turn aimed locally.
+        // SIGTERM it mid-conversation. Busy until the answer ends.
+        LocalModelActivity.begin()
+        defer { LocalModelActivity.end() }
         await MainActor.run { LocalServerIdleSentinel.shared.noteActivity() }
 
         // Skip auto-spawn when the user disconnected this session — clicking
@@ -1173,8 +1175,9 @@ final class ChatService {
             "ensureLocalServerRunning called — engine=\(config.engineKind.rawValue) model=\(config.modelName)",
             source: "ChatService"
         )
-        let launcher = LocalServerLauncher()
-        let outcome = await launcher.ensureRunning(config: config, engine: config.engineKind)
+        // Shared with the prewarm from the chat screen, which also shows
+        // "Loading model…" while it comes up.
+        let outcome = await LocalModelWarmup.shared.ensureRunning(config: config)
         switch outcome {
         case .alreadyRunning, .started:
             break // proceed with stream

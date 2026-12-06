@@ -348,6 +348,9 @@ extension ChatService {
     ) async throws {
         let config = AIClient.loadLocalConfig() ?? LocalLLMConfig()
         let modelID = config.modelName.isEmpty ? LocalLLMConfig().modelName : config.modelName
+        // Busy for the whole loop, tool rounds included, so idle unload waits.
+        LocalModelActivity.begin()
+        defer { LocalModelActivity.end() }
         LocalServerIdleSentinel.shared.noteActivity()
         if config.autoStartEnabled, streamProvider == nil, !localSessionSuppressed {
             await ensureLocalServerRunning(config: config, assistantID: assistantID)

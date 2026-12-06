@@ -2595,7 +2595,7 @@
 "settings.ai.local.engine.lmStudio" = "LM Studio";
 "settings.ai.local.engine.custom" = "Personalizado (sem auto-start)";
 "settings.ai.local.autostart" = "Iniciar servidor automaticamente na primeira mensagem";
-"settings.ai.local.autostart.hint" = "Quando o endpoint não estiver acessível, o Zion inicia o motor para o modelo atual e aguarda até 30s antes de enviar.";
+"settings.ai.local.autostart.hint" = "Quando o endpoint não estiver acessível, o Zion inicia o motor para o modelo atual e aguarda até 90s antes de enviar.";
 "settings.ai.local.server.stop" = "Parar servidor";
 "settings.ai.local.server.stopped" = "Parado (pid %@)";
 "settings.ai.local.server.stop.notRunning" = "Já está parado";
@@ -3319,3 +3319,12 @@
 "voice.settings.mlx.missing" = "mlx-audio não encontrado. Instale pelo Terminal (fica fora do Python do sistema) ou digite abaixo onde ele está.";
 "voice.settings.mlx.path" = "Caminho do mlx_audio.server ou da pasta dele (opcional)";
 "voice.settings.mlx.offline" = "Na primeira vez que um modelo fala, ele baixa do Hugging Face. Depois funciona offline. O Zion desliga o servidor de voz depois de 10 minutos sem falar.";
+
+/* Local model: load ahead, unload when idle */
+"chat.local.loading" = "Carregando o modelo local…";
+"chat.local.loading.help" = "O modelo local está subindo. A primeira resposta vem assim que ele carregar.";
+"settings.ai.local.idleUnload" = "Descarregar o modelo após";
+"settings.ai.local.idleUnload.never" = "Nunca";
+"settings.ai.local.idleUnload.minutes" = "%d min sem uso";
+"settings.ai.local.idleUnload.hint" = "Libera memória quando o chat fica parado. O modelo volta sozinho quando você abre o Zion Talks ou começa a digitar, e nunca descarrega no meio de uma resposta.";
+"settings.ai.local.idleUnload.needsAutostart" = "Ligue a inicialização automática pra descarregar o modelo parado, assim ele consegue voltar sozinho.";

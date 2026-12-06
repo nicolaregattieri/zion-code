@@ -19,34 +19,37 @@ import Foundation
 ///    next turn re-spawns via `ensureLocalServerRunning`.
 ///
 /// The idle timeout is persisted in `UserDefaults` under the key
-/// `chat.local.idleTimeoutMinutes`. `0` disables the sentinel.
+/// `chat.local.idleTimeoutMinutes` (Settings → Local model). `0` disables
+/// the sentinel. It never unloads while a turn or tool round runs
+/// (`LocalModelActivity`), never a server Zion couldn't start again by
+/// itself, and only a known engine (mlx_lm, Ollama, llama.cpp, LM Studio).
 @MainActor
 final class LocalServerIdleSentinel {
 
     static let shared = LocalServerIdleSentinel()
 
-    private static let defaultsKey = "chat.local.idleTimeoutMinutes"
-    private static let defaultTimeoutMinutes: Int = 10
+    nonisolated static let defaultsKey = "chat.local.idleTimeoutMinutes"
+    nonisolated static let defaultTimeoutMinutes: Int = 10
+    /// Choices offered in Settings; 0 means never.
+    nonisolated static let timeoutChoices: [Int] = [5, 10, 15, 30, 60, 0]
     private static let checkInterval: TimeInterval = 60
 
-    private var lastActivity: Date = .distantPast
     private var pollTask: Task<Void, Never>?
 
     private init() {}
 
     /// Idle timeout in minutes. `0` disables auto-stop. Default: 10.
-    var timeoutMinutes: Int {
-        let stored = UserDefaults.standard.integer(forKey: Self.defaultsKey)
-        if UserDefaults.standard.object(forKey: Self.defaultsKey) == nil {
-            return Self.defaultTimeoutMinutes
-        }
-        return max(0, stored)
+    var timeoutMinutes: Int { Self.timeoutMinutes() }
+
+    nonisolated static func timeoutMinutes(defaults: UserDefaults = .standard) -> Int {
+        guard defaults.object(forKey: defaultsKey) != nil else { return defaultTimeoutMinutes }
+        return max(0, defaults.integer(forKey: defaultsKey))
     }
 
     /// Mark the local server as in-use right now. Restarts the watchdog
     /// timer if it has not been started yet.
     func noteActivity() {
-        lastActivity = Date()
+        LocalModelActivity.touch()
         startIfNeeded()
     }
 
@@ -62,15 +65,19 @@ final class LocalServerIdleSentinel {
     }
 
     private func tick() async {
-        let timeoutMin = self.timeoutMinutes
-        guard timeoutMin > 0 else { return }
-        let idleFor = Date().timeIntervalSince(lastActivity)
-        guard idleFor >= TimeInterval(timeoutMin * 60) else { return }
-
         guard let config = AIClient.loadLocalConfig() else { return }
+        let lastActivity = LocalModelActivity.last
+        guard LocalModelActivity.shouldUnload(
+            now: Date(),
+            lastActivity: lastActivity,
+            timeoutMinutes: timeoutMinutes,
+            isBusy: LocalModelActivity.isBusy || LocalModelWarmup.shared.isLoading,
+            canReload: LocalModelActivity.canReload(config)
+        ) else { return }
+        let idleFor = Date().timeIntervalSince(lastActivity)
 
         let launcher = LocalServerLauncher()
-        let outcome = await launcher.stop(config: config)
+        let outcome = await launcher.stop(config: config, onlyKnownEngines: true)
         switch outcome {
         case .stopped(let pid):
             DiagnosticLogger.shared.log(
@@ -78,10 +85,6 @@ final class LocalServerIdleSentinel {
                 "LocalServerIdleSentinel stopped pid=\(pid) after \(Int(idleFor))s idle",
                 source: "LocalServerIdleSentinel"
             )
-            // Park the activity clock far in the past so we do not fire
-            // a stop on the very next tick if the user re-spawns and
-            // walks away again — let `noteActivity` reset it.
-            lastActivity = .distantPast
         case .notRunning, .noOwnerProcess:
             // Nothing to stop. Idle clock kept; next probe will catch it.
             break
