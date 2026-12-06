@@ -40,9 +40,12 @@ extension ChatService {
         provider: AIProvider
     ) async throws {
         await MCPClientPool.shared.warmFromDisk()
-        let toolDescriptors = await MCPConfigBuilder.allToolsIncludingUserServers(
-            store: MCPRegistryStore()
-        )
+        let toolDescriptors = await self.toolDescriptorsForTurn()
+        let toolNames = Set(toolDescriptors.map { $0.name })
+        let turnPayload = Self.payloadAppendingSystem(payload, Self.workspaceGuidance(toolNames: toolNames))
+        let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames)
+            ? Self.maxToolLoopRounds
+            : Self.workspaceMaxToolLoopRounds
         await self.surfaceMCPWarmErrorsIfAny()
         await self.refreshMCPRoutingInstructions()
         let anthropicTools = ToolSchemaTranslator.translate(toolDescriptors, for: .anthropic)
@@ -50,14 +53,14 @@ extension ChatService {
         var additionalMessages: [[String: Any]] = []
         var round = 0
 
-        while round < Self.maxToolLoopRounds {
+        while round < maxRounds {
             round += 1
 
             // Serialize the full request body locally — Data is Sendable
             // and the actor entry point accepts it as-is, sidestepping the
             // [[String: Any]] cross-actor barrier under strict concurrency.
             let bodyData = Self.buildAnthropicBody(
-                payload: payload,
+                payload: turnPayload,
                 modelID: modelID,
                 maxTokens: maxTokens,
                 tools: anthropicTools,
@@ -133,12 +136,18 @@ extension ChatService {
                 let result: String
                 let isError: Bool
                 let argsJSON = (try? JSONSerialization.data(withJSONObject: call.args)) ?? Data("{}".utf8)
-                do {
-                    result = try await MCPConfigBuilder.dispatch(name: call.name, argsJSON: argsJSON)
-                    isError = false
-                } catch {
-                    result = "[tool error: \(error.localizedDescription)]"
-                    isError = true
+                if WorkspaceTools.allNames.contains(call.name), toolNames.contains(call.name) {
+                    let outcome = await self.runWorkspaceTool(name: call.name, argsJSON: argsJSON)
+                    result = outcome.output
+                    isError = !outcome.success
+                } else {
+                    do {
+                        result = try await MCPConfigBuilder.dispatch(name: call.name, argsJSON: argsJSON)
+                        isError = false
+                    } catch {
+                        result = "[tool error: \(error.localizedDescription)]"
+                        isError = true
+                    }
                 }
                 var block: [String: Any] = [
                     "type": "tool_result",
@@ -160,7 +169,7 @@ extension ChatService {
         // whatever text the model wrote across rounds.
         self.appendAssistantDelta(
             id: assistantID,
-            delta: "\n\n[tool loop capped at \(Self.maxToolLoopRounds) rounds]"
+            delta: "\n\n[tool loop capped at \(maxRounds) rounds]"
         )
     }
 

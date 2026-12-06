@@ -15,7 +15,11 @@ extension ChatService {
 
     /// Tools that change state outside the chat. Calls to these never run
     /// side by side with other calls in the same round.
-    static let sequentialOnlyTools: Set<String> = ["install_mcp_server", "create_skill", "bash"]
+    static let sequentialOnlyTools: Set<String> = ["install_mcp_server", "create_skill", "bash", "edit_file", "write_file"]
+
+    /// Same call (name + arguments) this many times in one turn gets an
+    /// error instead of running again: small models can loop on one call.
+    static let maxIdenticalToolCalls: Int = 3
 
     /// UserDefaults key for tools in the local chat. Default ON: the local
     /// model gets the same tools (search, repo map, symbols, web search,
@@ -42,28 +46,36 @@ extension ChatService {
         maxToolResultChars: Int? = nil
     ) async throws {
         await MCPClientPool.shared.warmFromDisk()
-        let toolDescriptors = await MCPConfigBuilder.allToolsIncludingUserServers(
-            store: MCPRegistryStore()
-        )
+        let toolDescriptors = await self.toolDescriptorsForTurn()
         await self.surfaceMCPWarmErrorsIfAny()
         await self.refreshMCPRoutingInstructions()
         let openAITools = ToolSchemaTranslator.translate(toolDescriptors, for: .openai)
         var schemas: [String: [String: Any]] = [:]
         for descriptor in toolDescriptors { schemas[descriptor.name] = descriptor.inputSchema }
+        let toolNames = Set(schemas.keys)
+        let turnPayload = Self.payloadAppendingSystem(payload, Self.workspaceGuidance(toolNames: toolNames))
+        let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames)
+            ? Self.openAIMaxToolLoopRounds
+            : Self.workspaceMaxToolLoopRounds
+        // Local models have small windows: older tool output is trimmed.
+        let compactsHistory = maxToolResultChars != nil
 
         var additionalMessages: [[String: Any]] = []
+        var callCounts: [String: Int] = [:]
         var round = 0
 
-        while round < Self.openAIMaxToolLoopRounds {
+        while round < maxRounds {
             round += 1
             if Task.isCancelled { return }
 
             let bodyData = Self.buildOpenAIBody(
-                payload: payload,
+                payload: turnPayload,
                 modelID: modelID,
                 maxTokens: maxTokens,
                 tools: openAITools,
-                additionalMessages: additionalMessages
+                additionalMessages: compactsHistory
+                    ? Self.compactOldToolResults(additionalMessages)
+                    : additionalMessages
             )
             let stream = await self.ai.streamOpenAICompatWithToolsBody(
                 url: url,
@@ -159,7 +171,8 @@ extension ChatService {
                 toolCalls,
                 schemas: schemas,
                 assistantID: assistantID,
-                maxResultChars: maxToolResultChars
+                maxResultChars: maxToolResultChars,
+                callCounts: &callCounts
             )
             for (call, result) in zip(toolCalls, results) {
                 additionalMessages.append([
@@ -172,7 +185,7 @@ extension ChatService {
 
         self.appendAssistantDelta(
             id: assistantID,
-            delta: "\n\n[tool loop capped at \(Self.openAIMaxToolLoopRounds) rounds]"
+            delta: "\n\n[tool loop capped at \(maxRounds) rounds]"
         )
     }
 
@@ -186,8 +199,10 @@ extension ChatService {
         _ calls: [(id: String, name: String, args: [String: Any])],
         schemas: [String: [String: Any]],
         assistantID: UUID,
-        maxResultChars: Int?
+        maxResultChars: Int?,
+        callCounts: inout [String: Int]
     ) async -> [String] {
+        let repo = self.activeRepoURL
         var results = [String?](repeating: nil, count: calls.count)
         var jobs: [ToolCallJob] = []
 
@@ -199,8 +214,17 @@ extension ChatService {
                 self.finishToolEvent(assistantID: assistantID, id: call.id, success: false, output: problem)
                 continue
             }
+            let key = Self.toolCallKey(name: call.name, args: call.args)
+            callCounts[key, default: 0] += 1
+            if callCounts[key, default: 0] >= Self.maxIdenticalToolCalls {
+                let repeated = "[tool error: `\(call.name)` was already called with these exact arguments. "
+                    + "Use the result you have, or change the arguments.]"
+                results[index] = repeated
+                self.finishToolEvent(assistantID: assistantID, id: call.id, success: false, output: repeated)
+                continue
+            }
             let argsJSON = (try? JSONSerialization.data(withJSONObject: call.args)) ?? Data("{}".utf8)
-            jobs.append(ToolCallJob(index: index, name: call.name, argsJSON: argsJSON))
+            jobs.append(ToolCallJob(index: index, name: call.name, argsJSON: argsJSON, repo: repo))
         }
 
         let canRunTogether = jobs.count > 1 && !jobs.contains { Self.sequentialOnlyTools.contains($0.name) }
@@ -215,7 +239,13 @@ extension ChatService {
         } else {
             for job in jobs {
                 if Task.isCancelled { break }
-                outcomes.append(await job.run())
+                if job.needsMainActor {
+                    // Edits and commands may ask the user first.
+                    let result = await self.runWorkspaceTool(name: job.name, argsJSON: job.argsJSON)
+                    outcomes.append(ToolCallOutcome(index: job.index, output: result.output, success: result.success))
+                } else {
+                    outcomes.append(await job.run())
+                }
             }
         }
 
@@ -352,9 +382,30 @@ private struct ToolCallJob: Sendable {
     let index: Int
     let name: String
     let argsJSON: Data
+    /// Project folder for workspace tools; nil when none is open.
+    let repo: URL?
+
+    /// Edits and commands run on the chat's actor because they may show the
+    /// approval card. Reads and searches run anywhere.
+    var needsMainActor: Bool {
+        WorkspaceTools.editNames.contains(name) || name == WorkspaceTools.bash
+    }
 
     func run() async -> ToolCallOutcome {
         do {
+            if WorkspaceTools.readOnlyNames.contains(name) {
+                guard let repo else {
+                    return ToolCallOutcome(index: index, output: "[tool error: no project folder is open in Zion]", success: false)
+                }
+                let args = (try? JSONSerialization.jsonObject(with: argsJSON) as? [String: Any]) ?? [:]
+                let output: String
+                switch name {
+                case WorkspaceTools.readFile: output = try WorkspaceTools.readFile(args: args, repo: repo)
+                case WorkspaceTools.glob: output = try WorkspaceTools.glob(args: args, repo: repo)
+                default: output = try await WorkspaceTools.grep(args: args, repo: repo)
+                }
+                return ToolCallOutcome(index: index, output: output, success: true)
+            }
             let output = try await MCPConfigBuilder.dispatch(name: name, argsJSON: argsJSON)
             return ToolCallOutcome(index: index, output: output, success: true)
         } catch {

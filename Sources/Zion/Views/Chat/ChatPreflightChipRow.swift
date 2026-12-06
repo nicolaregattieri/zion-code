@@ -30,6 +30,8 @@ struct ChatPreflightChipRow: View {
             case .execute: return "chat.preflight.mode.execute"
             }
         }
+        /// What the model may do in the project in this mode.
+        var hintKey: String { labelKey + ".hint" }
     }
 
     enum PreflightPermission: String, CaseIterable, Identifiable {
@@ -152,6 +154,8 @@ struct ChatPreflightChipRow: View {
                     }
                 }
             }
+            Divider()
+            Text(L10n(mode.hintKey))
         } label: {
             chipLabel(
                 prefix: L10n("chat.preflight.mode"),
@@ -162,6 +166,7 @@ struct ChatPreflightChipRow: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .help(L10n(mode.hintKey))
     }
 
     private var permissionChip: some View {

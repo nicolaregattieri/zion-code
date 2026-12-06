@@ -3239,12 +3239,23 @@
 "Ir" = "Ir";
 
 /* Local chat tools + permission hints */
-"chat.preflight.permission.askAlways.hint" = "Toda edição espera você clicar em Aplicar.";
-"chat.preflight.permission.acceptEdits.hint" = "Edições nos arquivos do projeto entram sozinhas. Revise pelo git.";
-"chat.preflight.permission.automatic.hint" = "Edições e comandos seguros rodam sozinhos. Apagar, dar push e mexer fora do projeto ainda perguntam.";
+"chat.preflight.permission.askAlways.hint" = "Toda mudança em arquivo e todo comando esperam seu OK.";
+"chat.preflight.permission.acceptEdits.hint" = "Mudanças nos arquivos entram sozinhas (revise pelo git). Comandos que não sejam leitura perguntam.";
+"chat.preflight.permission.automatic.hint" = "Mudanças em arquivos, leituras, build e testes rodam sozinhos. Apagar, dar push e outros comandos arriscados ainda perguntam.";
 "chat.preflight.tools" = "Ferramentas";
 "chat.preflight.tools.on" = "Ligadas";
 "chat.preflight.tools.off" = "Desligadas";
 "chat.preflight.tools.hint" = "Deixa o modelo local pesquisar no repositório, na web e nos seus servidores MCP.";
 "settings.ai.local.chatTools" = "Ferramentas no chat local";
 "settings.ai.local.chatTools.hint" = "O modelo local pode pesquisar no repositório, na web e nos seus servidores MCP. Funciona com mlx_lm, Ollama, LM Studio e llama.cpp. Também no chip Ferramentas do compositor.";
+"chat.preflight.mode.ask.hint" = "Lê e busca no projeto. Não muda nada.";
+"chat.preflight.mode.edit.hint" = "Lê, busca e edita arquivos do projeto.";
+"chat.preflight.mode.execute.hint" = "Edita arquivos e roda comandos (build, testes, git).";
+"chat.toolApproval.command.title" = "Rodar este comando?";
+"chat.toolApproval.edit.title" = "Aplicar esta mudança?";
+"chat.toolApproval.allow" = "Permitir";
+"chat.toolApproval.skip" = "Pular";
+"chat.toolApproval.changeHint" = "Perguntar menos: chip Permissão abaixo";
+"chat.toolApproval.reason.askAlways" = "Permissão está em Pedir sempre.";
+"chat.toolApproval.reason.other" = "Este comando pode mudar coisas, então espera você.";
+"chat.toolApproval.reason.dangerous" = "Este comando pode apagar, dar push ou mexer fora do projeto.";

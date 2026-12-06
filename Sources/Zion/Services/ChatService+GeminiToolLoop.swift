@@ -18,9 +18,8 @@ extension ChatService {
         assistantID: UUID
     ) async throws {
         await MCPClientPool.shared.warmFromDisk()
-        let toolDescriptors = await MCPConfigBuilder.allToolsIncludingUserServers(
-            store: MCPRegistryStore()
-        )
+        let toolDescriptors = await self.toolDescriptorsForTurn()
+        let toolNames = Set(toolDescriptors.map { $0.name })
         await self.surfaceMCPWarmErrorsIfAny()
         await self.refreshMCPRoutingInstructions()
         let geminiTools = ToolSchemaTranslator.translate(toolDescriptors, for: .gemini)
@@ -84,10 +83,14 @@ extension ChatService {
                 for call in turn.toolCalls {
                     let result: String
                     let argsJSON = (try? JSONSerialization.data(withJSONObject: call.args)) ?? Data("{}".utf8)
-                    do {
-                        result = try await MCPConfigBuilder.dispatch(name: call.name, argsJSON: argsJSON)
-                    } catch {
-                        result = "[tool error: \(error.localizedDescription)]"
+                    if WorkspaceTools.allNames.contains(call.name), toolNames.contains(call.name) {
+                        result = await self.runWorkspaceTool(name: call.name, argsJSON: argsJSON).output
+                    } else {
+                        do {
+                            result = try await MCPConfigBuilder.dispatch(name: call.name, argsJSON: argsJSON)
+                        } catch {
+                            result = "[tool error: \(error.localizedDescription)]"
+                        }
                     }
                     history.append([
                         "role": "user",
