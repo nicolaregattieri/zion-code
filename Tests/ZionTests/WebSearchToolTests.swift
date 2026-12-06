@@ -27,11 +27,17 @@ final class WebSearchToolTests: XCTestCase {
         }
     }
 
-    func test_selectedEngine_defaultsToTavily() {
+    func test_selectedEngine_roundTrips() {
         // Round-trip: read default, set explicitly, re-read.
         let original = WebSearchSettings.selectedEngine
         defer { WebSearchSettings.selectedEngine = original }
         WebSearchSettings.selectedEngine = .brave
         XCTAssertEqual(WebSearchSettings.selectedEngine, .brave)
+    }
+
+    func test_onlyPaidEngines_needKeys() {
+        XCTAssertFalse(WebSearchEngine.duckduckgo.needsKey)
+        XCTAssertFalse(WebSearchEngine.searxng.needsKey)
+        XCTAssertTrue(WebSearchEngine.tavily.needsKey)
     }
 }

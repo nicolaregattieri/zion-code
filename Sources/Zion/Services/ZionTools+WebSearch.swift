@@ -9,7 +9,7 @@ extension MCPConfigBuilder {
     static func webSearchDescriptor() -> MCPToolDescriptor {
         MCPToolDescriptor(
             name: "web_search",
-            description: "Search the web for current information. Returns the top results as Markdown bullets (title, URL, snippet). Use when the user asks about anything time-sensitive or beyond the model's training cutoff, OR when a fact needs grounding from a primary source.",
+            description: "Search the web for current information. Returns the top results as Markdown bullets (title, URL, snippet). To read a result in full, call web_fetch with its URL. Use when the user asks about anything time-sensitive or beyond the model's training cutoff, OR when a fact needs grounding from a primary source.",
             inputSchema: [
                 "type": "object",
                 "properties": [
@@ -22,6 +22,7 @@ extension MCPConfigBuilder {
     }
 
     static func dispatchWebSearch(args: [String: Any]) async throws -> String {
+        guard WebSearchSettings.isEnabled else { return WebSearchSettings.offMarker }
         guard let query = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !query.isEmpty else {
             return "[web_search: missing 'query' argument]"
@@ -29,7 +30,16 @@ extension MCPConfigBuilder {
         let limit = max(1, min(10, (args["limit"] as? Int) ?? 5))
         let engine = WebSearchSettings.selectedEngine
 
+        // A paid engine without its key falls back to the free one instead
+        // of leaving the model with nothing.
+        if engine.needsKey, (WebSearchSettings.loadKey(for: engine) ?? "").isEmpty {
+            let results = try await duckDuckGoSearch(query: query, limit: limit)
+            return results + "\n(No \(engine.displayName) key saved, so this used DuckDuckGo. Change it in the Search chip.)"
+        }
+
         switch engine {
+        case .duckduckgo:
+            return try await duckDuckGoSearch(query: query, limit: limit)
         case .tavily:
             return try await tavilySearch(query: query, limit: limit)
         case .brave:
@@ -147,10 +157,8 @@ extension MCPConfigBuilder {
     // MARK: - SearXNG (self-hosted)
 
     private static func searxngSearch(query: String, limit: Int) async throws -> String {
-        let baseRaw = WebSearchSettings.searxngURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !baseRaw.isEmpty else {
-            return "[web_search: searxng base URL not configured. Set it under Settings → Web Search.]"
-        }
+        var baseRaw = WebSearchSettings.searxngURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if baseRaw.isEmpty { baseRaw = WebSearchSettings.localSearxngURL }
         let trimmed = baseRaw.hasSuffix("/") ? String(baseRaw.dropLast()) : baseRaw
         let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
         guard let url = URL(string: "\(trimmed)/search?q=\(q)&format=json") else {
@@ -160,9 +168,20 @@ extension MCPConfigBuilder {
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch {
+            // SearXNG is not running: answer from the free engine.
+            let results = try await duckDuckGoSearch(query: query, limit: limit)
+            return results + "\n(SearXNG at \(trimmed) did not answer, so this used DuckDuckGo.)"
+        }
         guard let http = response as? HTTPURLResponse else { return "[web_search: invalid response]" }
         guard http.statusCode == 200 else {
+            if http.statusCode == 403 {
+                return "[web_search: searxng 403. Turn on the json format in its settings.yml (search: formats: [html, json]).]"
+            }
             return "[web_search: searxng \(http.statusCode)]"
         }
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -178,9 +197,70 @@ extension MCPConfigBuilder {
         }, query: query)
     }
 
+    // MARK: - DuckDuckGo (free, no key)
+
+    private static func duckDuckGoSearch(query: String, limit: Int) async throws -> String {
+        guard let url = URL(string: "https://html.duckduckgo.com/html/") else { return "[web_search: invalid URL]" }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue(WebFetch.userAgent, forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 20
+        var form = URLComponents()
+        form.queryItems = [URLQueryItem(name: "q", value: query)]
+        request.httpBody = Data((form.percentEncodedQuery ?? "").utf8)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return "[web_search: DuckDuckGo answered \(code). Try again, or pick SearXNG or a keyed engine in the Search chip.]"
+        }
+        let html = String(decoding: data, as: UTF8.self)
+        let rows = parseDuckDuckGoHTML(html)
+        if rows.isEmpty && html.contains("anomaly") {
+            return "[web_search: DuckDuckGo asked for a human check. Try again later, or pick SearXNG or a keyed engine in the Search chip.]"
+        }
+        return formatResults(Array(rows.prefix(limit)), query: query)
+    }
+
+    /// Reads results from DuckDuckGo's HTML page. Ads are skipped and the
+    /// redirect links are unwrapped to the real address.
+    static func parseDuckDuckGoHTML(_ html: String) -> [(title: String, url: String, snippet: String)] {
+        let linkPattern = #"<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)</a>"#
+        let linkPatternAlt = #"<a[^>]*href="([^"]+)"[^>]*class="result__a"[^>]*>([\s\S]*?)</a>"#
+        let snippetPattern = #"class="result__snippet"[^>]*>([\s\S]*?)</(?:a|div|td)>"#
+        func matches(_ pattern: String) -> [[String]] {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+            let range = NSRange(html.startIndex..., in: html)
+            return regex.matches(in: html, range: range).map { match in
+                (1..<match.numberOfRanges).map { index in
+                    Range(match.range(at: index), in: html).map { String(html[$0]) } ?? ""
+                }
+            }
+        }
+        var links = matches(linkPattern)
+        if links.isEmpty { links = matches(linkPatternAlt) }
+        let snippets = matches(snippetPattern).map { $0.first ?? "" }
+        var rows: [(title: String, url: String, snippet: String)] = []
+        for (index, link) in links.enumerated() {
+            guard link.count == 2 else { continue }
+            var href = HTMLText.decodeEntities(link[0])
+            if href.contains("duckduckgo.com/y.js") { continue } // ad
+            if href.hasPrefix("//") { href = "https:" + href }
+            if let components = URLComponents(string: href),
+               components.host?.hasSuffix("duckduckgo.com") == true,
+               let target = components.queryItems?.first(where: { $0.name == "uddg" })?.value {
+                href = target
+            }
+            let title = HTMLText.plain(fromFragment: link[1])
+            let snippet = index < snippets.count ? HTMLText.plain(fromFragment: snippets[index]) : ""
+            rows.append((title: title, url: href, snippet: snippet))
+        }
+        return rows
+    }
+
     // MARK: - Shared formatter
 
-    private static func formatResults(
+    static func formatResults(
         _ rows: [(title: String, url: String, snippet: String)],
         query: String
     ) -> String {

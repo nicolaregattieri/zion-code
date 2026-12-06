@@ -23,6 +23,10 @@ struct ChatPreflightChipRow: View {
     /// Browser (browser-use in the user's Chrome). Lives in ~/.zion/mcp.json,
     /// so it is read on appear rather than kept in UserDefaults.
     @State private var browserState: BrowserBridge.State = .off
+    /// Search chip: which engine, and whether web search and page reading are on.
+    @AppStorage(WebSearchSettings.engineKey) private var engineRaw: String = ""
+    @AppStorage(WebSearchSettings.enabledKey) private var webEnabled: Bool = true
+    @Environment(\.openSettings) private var openSettings
 
     enum PreflightMode: String, CaseIterable, Identifiable {
         case ask, edit, execute
@@ -99,6 +103,7 @@ struct ChatPreflightChipRow: View {
             if showsToolsChip {
                 toolsChip
             }
+            searchChip
             browserChip
         }
         .task { browserState = BrowserBridge.state() }
@@ -149,6 +154,58 @@ struct ChatPreflightChipRow: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L10n("chat.preflight.browser.hint"))
+    }
+
+    private var searchEngine: WebSearchEngine {
+        WebSearchEngine(rawValue: engineRaw) ?? WebSearchSettings.selectedEngine
+    }
+
+    private var searchChip: some View {
+        Menu {
+            ForEach(WebSearchEngine.allCases, id: \.self) { engine in
+                Button {
+                    WebSearchSettings.selectedEngine = engine
+                    engineRaw = engine.rawValue
+                    webEnabled = true
+                } label: {
+                    let name = engine.needsKey && (WebSearchSettings.loadKey(for: engine) ?? "").isEmpty
+                        ? L10n("chat.preflight.search.needsKey", engine.displayName)
+                        : engine.displayName
+                    if webEnabled && engine == searchEngine {
+                        Label(name, systemImage: "checkmark")
+                    } else {
+                        Text(name)
+                    }
+                }
+            }
+            Button {
+                webEnabled = false
+            } label: {
+                if !webEnabled {
+                    Label(L10n("chat.preflight.search.off"), systemImage: "checkmark")
+                } else {
+                    Text(L10n("chat.preflight.search.off"))
+                }
+            }
+            Divider()
+            Button(L10n("chat.preflight.search.settings")) {
+                openSettings()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    NotificationCenter.default.post(name: .openZionTalksSettings, object: nil)
+                }
+            }
+            Text(L10n("chat.preflight.search.hint"))
+        } label: {
+            chipLabel(
+                prefix: L10n("chat.preflight.search"),
+                value: webEnabled ? searchEngine.shortName : L10n("chat.preflight.search.off"),
+                tint: .clear
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n("chat.preflight.search.hint"))
     }
 
     private var browserValueKey: String {
