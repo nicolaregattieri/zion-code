@@ -94,28 +94,19 @@ struct VoiceSettingsSection: View {
                 }
             }
         }
+
+        Section(L10n("dictation.settings.title")) {
+            Text(L10n("dictation.settings.subtitle"))
+                .font(DesignSystem.Typography.label)
+                .foregroundStyle(.secondary)
+            // The install line already shows above when the voice uses mlx-audio.
+            LocalDictationRows(showsInstallHint: provider != .mlxAudio)
+        }
     }
 
     @ViewBuilder
     private var mlxStatus: some View {
-        if let binary = MLXAudioServer.findBinary(customPath: serverPath) {
-            Text(L10n("voice.settings.mlx.found", binary.path))
-                .font(DesignSystem.Typography.label)
-                .foregroundStyle(.secondary)
-        } else {
-            Text(L10n("voice.settings.mlx.missing"))
-                .font(DesignSystem.Typography.label)
-                .foregroundStyle(.secondary)
-            HStack {
-                Text(MLXAudioServer.installCommand)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                Button(L10n("voice.copyInstall")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(MLXAudioServer.installCommand, forType: .string)
-                }
-            }
-        }
+        MLXAudioInstallHint()
         TextField(L10n("voice.settings.mlx.path"), text: $serverPath)
             .textFieldStyle(.roundedBorder)
         Text(L10n("voice.settings.mlx.offline"))

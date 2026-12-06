@@ -19,18 +19,6 @@ struct TerminalSettingsTab: View {
         SpeechEngineSupport.isGeminiAvailable()
     }
 
-    private var speechEngineSelection: Binding<String> {
-        Binding(
-            get: {
-                SpeechEngineSupport.effectiveEngine(storedValue: speechEngine).rawValue
-            },
-            set: { newValue in
-                let nextValue = SpeechEngineSupport.effectiveEngine(storedValue: newValue).rawValue
-                speechEngine = nextValue
-            }
-        )
-    }
-
     var body: some View {
         Form {
             Section {
@@ -77,11 +65,7 @@ struct TerminalSettingsTab: View {
             }
 
             Section {
-                Picker(L10n("speech.engine"), selection: speechEngineSelection) {
-                    Text(L10n("speech.engine.apple")).tag("apple")
-                    Text(L10n("speech.engine.gemini")).tag("gemini")
-                    Text(L10n("speech.engine.whisper")).tag("whisper")
-                }
+                LocalDictationRows()
 
                 Text(L10n("settings.speech.engine.hint"))
                     .font(DesignSystem.Typography.label)

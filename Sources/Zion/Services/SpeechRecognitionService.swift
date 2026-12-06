@@ -2,7 +2,8 @@ import AVFoundation
 import Foundation
 import Speech
 
-/// Hybrid speech-to-text service: Apple Speech (free, real-time) or OpenAI Whisper (optional, batch).
+/// Hybrid speech-to-text service: Apple Speech (free, real-time), a local
+/// model through mlx-audio (free, batch), or Gemini / OpenAI Whisper (batch).
 @MainActor @Observable
 final class SpeechRecognitionService {
 
@@ -18,6 +19,8 @@ final class SpeechRecognitionService {
 
     enum Engine: String, CaseIterable, Identifiable {
         case apple
+        /// A speech model on this Mac through mlx-audio. Free and private.
+        case local
         case gemini
         case whisper
 
@@ -26,6 +29,7 @@ final class SpeechRecognitionService {
         var label: String {
             switch self {
             case .apple: return L10n("speech.engine.apple")
+            case .local: return L10n("speech.engine.local")
             case .gemini: return L10n("speech.engine.gemini")
             case .whisper: return L10n("speech.engine.whisper")
             }
@@ -56,9 +60,15 @@ final class SpeechRecognitionService {
         case geminiQuotaExceeded
         case geminiTemporarilyUnavailable
         case geminiTranscribeFailed
+        case localNotInstalled
+        case localFailed
 
         var message: String {
             switch self {
+            case .localNotInstalled:
+                return L10n("speech.recovery.localNotInstalled", MLXAudioServer.installCommand)
+            case .localFailed:
+                return L10n("speech.recovery.localFailed")
             case .whisperMissingKey:
                 return L10n("speech.recovery.whisperMissingKey")
             case .whisperQuotaExceeded:
@@ -315,7 +325,11 @@ final class SpeechRecognitionService {
 
         guard let wavData = encodeWAV() else {
             logger.log(.error, "stopAndTranscribe: encodeWAV failed (no frames or empty)", context: "Speech")
-            recoveryIssue = selectedEngine == .gemini ? .geminiTranscribeFailed : .whisperFailed
+            switch selectedEngine {
+            case .gemini: recoveryIssue = .geminiTranscribeFailed
+            case .local: recoveryIssue = .localFailed
+            default: recoveryIssue = .whisperFailed
+            }
             cleanup()
             return ("", sessionID)
         }
@@ -378,6 +392,29 @@ final class SpeechRecognitionService {
                 cleanup()
                 return ("", sessionID)
             }
+        case .local:
+            do {
+                logger.log(.info, "stopAndTranscribe: sending to mlx-audio on this Mac…", context: "Speech")
+                try await MLXAudioServer.shared.ensureRunning()
+                let transcript = try await MLXAudioServer.transcribe(
+                    wavData: wavData,
+                    model: LocalDictationSettings.modelID,
+                    language: LocalDictationSettings.languageCode(for: selectedLocale)
+                )
+                logger.log(.info, "stopAndTranscribe: local transcript received (\(transcript.count) chars)", context: "Speech")
+                cleanup()
+                return (transcript, sessionID)
+            } catch MLXAudioServer.StartError.notInstalled {
+                logger.log(.error, "stopAndTranscribe: mlx-audio not installed", context: "Speech")
+                recoveryIssue = .localNotInstalled
+                cleanup()
+                return ("", sessionID)
+            } catch {
+                logger.log(.error, "stopAndTranscribe: local — \(error)", context: "Speech")
+                recoveryIssue = .localFailed
+                cleanup()
+                return ("", sessionID)
+            }
         case .apple:
             cleanup()
             return ("", sessionID)
@@ -396,9 +433,9 @@ final class SpeechRecognitionService {
             startListening(locale: locale, targetSessionID: targetSessionID)
         case (.apple, .listening):
             _ = stopListening()
-        case (.whisper, .idle):
+        case (.whisper, .idle), (.gemini, .idle), (.local, .idle):
             startRecording(targetSessionID: targetSessionID)
-        case (.whisper, .recording), (.gemini, .recording):
+        case (.whisper, .recording), (.gemini, .recording), (.local, .recording):
             Task { _ = await stopAndTranscribe() }
         default:
             break
