@@ -28,6 +28,19 @@ extension MCPConfigBuilder {
             return "[web_search: missing 'query' argument]"
         }
         let limit = max(1, min(10, (args["limit"] as? Int) ?? 5))
+        if OfflineFlag.isOffline { return OfflineTools.marker(tool: "web_search") }
+        do {
+            return try await searchWithSelectedEngine(query: query, limit: limit)
+        } catch {
+            if OfflineTools.isOfflineError(error) {
+                OfflineFlag.noteNetworkFailure()
+                return OfflineTools.marker(tool: "web_search")
+            }
+            return "[web_search: the search failed (\(error.localizedDescription)). Try other words once, or answer without it.]"
+        }
+    }
+
+    private static func searchWithSelectedEngine(query: String, limit: Int) async throws -> String {
         let engine = WebSearchSettings.selectedEngine
 
         // A paid engine without its key falls back to the free one instead

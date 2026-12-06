@@ -875,6 +875,11 @@ final class ChatService {
                         lane: chosenLane, requested: .auto, requiresVision: hasImageAttachment
                     )
                 }
+                // Offline: only the local model can answer, so go straight to it.
+                if OfflineFlag.isOffline, tentative != .local,
+                   let local = await self.orchestrator.localIfEligible() {
+                    tentative = local
+                }
                 resolved = tentative
                 smartModelOverride = SmartAutoTierTable.default.modelID(provider: resolved, tier: tier)
                 self.resolvedLane = chosenLane
@@ -1571,9 +1576,14 @@ final class ChatService {
             // a silent switch would answer with a provider they did not choose;
             // show the real error instead.
             guard originalRequestedProvider == .auto else {
+                let offline: Bool
+                if case .networkFailure = error { offline = true } else { offline = false }
                 await MainActor.run {
                     let description = error.localizedDescription
-                    self.setAssistantContent(id: assistantID, content: description.isEmpty ? L10n("chat.error.generic") : description)
+                    let message = offline && provider != .local
+                        ? L10n("chat.error.offline")
+                        : (description.isEmpty ? L10n("chat.error.generic") : description)
+                    self.setAssistantContent(id: assistantID, content: message)
                 }
                 return
             }

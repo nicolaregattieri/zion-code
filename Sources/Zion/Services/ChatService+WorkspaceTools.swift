@@ -68,10 +68,12 @@ extension ChatService {
     /// Built-in + MCP tools, with workspace tools first. Workspace names win
     /// over anything a user MCP server calls the same.
     func toolDescriptorsForTurn() async -> [MCPToolDescriptor] {
+        NetworkStatus.shared.start()
         let workspace = workspaceToolDescriptors()
         let others = await MCPConfigBuilder.allToolsIncludingUserServers(store: MCPRegistryStore())
         let taken = Set(workspace.map { $0.name })
-        return workspace + others.filter { !taken.contains($0.name) }
+        // Offline: web tools leave the list so the model doesn't reach for them.
+        return OfflineTools.filter(workspace + others.filter { !taken.contains($0.name) }, offline: OfflineFlag.isOffline)
     }
 
     // MARK: - Approval rules
@@ -244,6 +246,10 @@ extension ChatService {
         do {
             return (try await MCPConfigBuilder.dispatch(name: name, argsJSON: argsJSON), true)
         } catch {
+            if OfflineTools.isOfflineError(error) {
+                OfflineFlag.noteNetworkFailure()
+                return (OfflineTools.marker(tool: name), false)
+            }
             return ("[tool error: \(error.localizedDescription). If Chrome is not connected, ask the user to open "
                 + "\(BrowserBridge.chromeSetupURL), tick remote debugging and click Allow.]", false)
         }

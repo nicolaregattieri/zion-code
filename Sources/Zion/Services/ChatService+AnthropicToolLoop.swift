@@ -48,6 +48,7 @@ extension ChatService {
             payload,
             Self.workspaceGuidance(toolNames: toolNames) + Self.webGuidance(toolNames: toolNames)
                 + Self.browserGuidance(browserToolCount: browserToolCount)
+                + OfflineTools.guidance(offline: OfflineFlag.isOffline)
         )
         let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames) && browserToolCount == 0
             ? Self.maxToolLoopRounds

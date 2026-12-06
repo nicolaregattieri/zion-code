@@ -104,9 +104,33 @@ struct ChatPreflightChipRow: View {
                 toolsChip
             }
             searchChip
+                .opacity(isOffline ? 0.5 : 1)
             browserChip
+                .opacity(isOffline ? 0.5 : 1)
+            if isOffline {
+                offlineChip
+            }
         }
-        .task { browserState = BrowserBridge.state() }
+        .task {
+            NetworkStatus.shared.start()
+            browserState = BrowserBridge.state()
+        }
+    }
+
+    private var isOffline: Bool { NetworkStatus.shared.isOffline }
+
+    /// Shows while the Mac has no internet. The chat keeps working with the
+    /// local model and the project's files; web tools come back on their own.
+    private var offlineChip: some View {
+        Label(L10n("chat.preflight.offline"), systemImage: "wifi.slash")
+            .font(compact ? DesignSystem.Typography.label : DesignSystem.Typography.body)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, compact ? DesignSystem.Spacing.compact : DesignSystem.Spacing.standard)
+            .padding(.vertical, compact ? 4 : 6)
+            .background(Capsule().fill(Color.orange.opacity(0.15)))
+            .overlay(Capsule().strokeBorder(DesignSystem.Colors.glassStroke, lineWidth: 1))
+            .fixedSize()
+            .help(L10n("chat.preflight.offline.hint"))
     }
 
     private var browserChip: some View {
@@ -198,7 +222,9 @@ struct ChatPreflightChipRow: View {
         } label: {
             chipLabel(
                 prefix: L10n("chat.preflight.search"),
-                value: webEnabled ? searchEngine.shortName : L10n("chat.preflight.search.off"),
+                value: isOffline
+                    ? L10n("chat.preflight.offline")
+                    : (webEnabled ? searchEngine.shortName : L10n("chat.preflight.search.off")),
                 tint: .clear
             )
         }

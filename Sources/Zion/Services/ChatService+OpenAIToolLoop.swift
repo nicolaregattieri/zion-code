@@ -58,6 +58,7 @@ extension ChatService {
             payload,
             Self.workspaceGuidance(toolNames: toolNames) + Self.webGuidance(toolNames: toolNames)
                 + Self.browserGuidance(browserToolCount: browserToolCount)
+                + OfflineTools.guidance(offline: OfflineFlag.isOffline)
         )
         let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames) && browserToolCount == 0
             ? Self.openAIMaxToolLoopRounds
@@ -426,6 +427,10 @@ private struct ToolCallJob: Sendable {
             let output = try await MCPConfigBuilder.dispatch(name: name, argsJSON: argsJSON)
             return ToolCallOutcome(index: index, output: output, success: true)
         } catch {
+            if OfflineTools.isOfflineError(error) {
+                OfflineFlag.noteNetworkFailure()
+                return ToolCallOutcome(index: index, output: OfflineTools.marker(tool: name), success: false)
+            }
             return ToolCallOutcome(index: index, output: "[tool error: \(error.localizedDescription)]", success: false)
         }
     }
