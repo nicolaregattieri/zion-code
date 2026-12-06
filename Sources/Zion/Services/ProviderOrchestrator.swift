@@ -209,6 +209,12 @@ actor ProviderOrchestrator {
     /// subscription failover in settings; an explicit CLI selection is unchanged.
     /// Diagnostic logs are emitted so a "No AI provider configured" outcome
     /// can be debugged from `~/Library/Logs/Zion/`.
+    /// The local model when it is set up and healthy. Used when the Mac is
+    /// offline, since no cloud provider can answer then.
+    func localIfEligible() async -> AIProvider? {
+        await firstEligible(in: [.local], costCaps: [:])
+    }
+
     private func firstEligible(
         in candidates: [AIProvider],
         costCaps: [AIProvider: Double]

@@ -3262,6 +3262,9 @@
 "chat.preflight.search.needsKey" = "%@ (needs a key)";
 "chat.preflight.search.settings" = "Keys and SearXNG address…";
 "chat.preflight.search.hint" = "Lets the chat search the web and read pages. DuckDuckGo needs no key. Off turns off both.";
+"chat.preflight.offline" = "Offline";
+"chat.preflight.offline.hint" = "No internet. The chat keeps going with the local model and the project files. Web search and page reading come back on their own.";
+"chat.error.offline" = "No internet, and this provider needs it. Pick the local model in the model menu to keep going offline.";
 "chat.preflight.browser" = "Browser";
 "chat.preflight.browser.on" = "On";
 "chat.preflight.browser.off" = "Off";

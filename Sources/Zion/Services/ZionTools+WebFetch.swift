@@ -346,6 +346,7 @@ extension MCPConfigBuilder {
         if let cached = await WebFetchCache.shared.page(for: key) {
             return WebFetch.render(cached, offset: offset)
         }
+        if OfflineFlag.isOffline { return OfflineTools.marker(tool: "web_fetch") }
         do {
             let page = try await WebFetch.load(url)
             await WebFetchCache.shared.store(page, for: key)
@@ -353,6 +354,10 @@ extension MCPConfigBuilder {
         } catch WebFetch.FetchError.message(let reason) {
             return "[web_fetch: \(reason) (\(url.host ?? key))]"
         } catch {
+            if OfflineTools.isOfflineError(error) {
+                OfflineFlag.noteNetworkFailure()
+                return OfflineTools.marker(tool: "web_fetch")
+            }
             return "[web_fetch: couldn't load \(url.host ?? key): \(error.localizedDescription)]"
         }
     }
