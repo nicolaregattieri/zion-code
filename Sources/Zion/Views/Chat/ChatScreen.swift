@@ -492,6 +492,16 @@ struct ChatScreen: View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.compact) {
             // Pre-flight chip row lives below the composer (see body) — do not
             // re-mount here to avoid the duplicated "Mode: Permission:" row.
+            // A command or file change waiting for Allow / Skip. First in the
+            // slot so it sits right above the input, where the user looks.
+            if let approval = chat.pendingToolApproval {
+                ToolApprovalCard(
+                    request: approval,
+                    onAllow: { chat.resolveToolApproval(allow: true) },
+                    onSkip: { chat.resolveToolApproval(allow: false) },
+                    onAllowForChat: { chat.resolveToolApproval(allow: true, forRestOfChat: true) }
+                )
+            }
             if !guidanceCandidates.isEmpty && !guidanceDecisionMade, let repo = repoURL {
                 ProjectGuidanceImportBanner(
                     candidates: guidanceCandidates,

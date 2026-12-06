@@ -148,7 +148,7 @@ enum MCPConfigBuilder {
     /// surface bash here so the LLM only learns about it when the user has
     /// explicitly turned the composer pill on.
     static func allTools() -> [MCPToolDescriptor] {
-        var tools: [MCPToolDescriptor] = [
+        let tools: [MCPToolDescriptor] = [
             repoMapDescriptor(),
             findSymbolDescriptor(),
             symbolsDescriptor(),
@@ -159,9 +159,9 @@ enum MCPConfigBuilder {
             useSkillDescriptor(),
             webSearchDescriptor()
         ]
-        if bashToolEnabled {
-            tools.append(bashToolDescriptorTyped())
-        }
+        // `bash` is a workspace tool now (ChatService.workspaceToolDescriptors),
+        // gated by the Mode chip and the Shell pill, and run by the chat so it
+        // can ask the user first.
         return tools
     }
 

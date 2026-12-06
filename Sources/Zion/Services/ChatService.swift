@@ -59,6 +59,12 @@ final class ChatService {
 
     /// Live tool events from the active CLI stream. Cleared automatically after each event completes.
     var pendingToolEvents: [ChatToolEvent] = []
+    /// A tool call waiting for Allow / Skip (shell command, or a file change
+    /// under "Always ask"). Drives the approval card above the composer.
+    var pendingToolApproval: ToolApprovalRequest?
+    @ObservationIgnored var toolApprovalContinuation: CheckedContinuation<Bool, Never>?
+    /// Chats where the user chose "Allow for this chat" on a browser step.
+    @ObservationIgnored var browserAllowedThreadIDs: Set<UUID> = []
     /// Phase 6 — auto-context hits pre-fetched for the message currently
     /// being composed. Cleared on send (consumed into the request) and
     /// repopulated on each composer-text settle by the auto-injector.
@@ -184,7 +190,7 @@ final class ChatService {
     var applyAllState: ApplyAllState = .ready(0)
 
     /// The URL of the currently active repo (set during send, used by applyPlan)
-    @ObservationIgnored private var activeRepoURL: URL?
+    @ObservationIgnored private(set) var activeRepoURL: URL?
 
     /// The active provider (set during send, used by applyPlan)
     @ObservationIgnored private var activeProvider: AIProvider = .none
@@ -1066,6 +1072,7 @@ final class ChatService {
                 String(format: L10n("chat.composer.queue.cleared"), droppedCount)
             )
         }
+        resolveToolApproval(allow: false)
         Task { await self.agentRuntime.cancel() }
         Task { @MainActor in await self.terminateAllActiveProcesses() }
     }
