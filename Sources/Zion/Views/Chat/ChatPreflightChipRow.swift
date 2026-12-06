@@ -1,12 +1,13 @@
+import AppKit
 import SwiftUI
 
 /// Pre-flight chip row anchored above the composer. Three menu-style chips
 /// let the user choose interaction mode, permission policy, and shell-command
 /// policy before sending a message.
 ///
-/// Values persist via `UserDefaults` (`chat.preflight.*` keys). Integration
-/// with existing AI mode / shell settings is deferred — the chips currently
-/// just store the user's intent.
+/// Values persist via `UserDefaults` (`chat.preflight.*` keys). Permission
+/// decides whether proposed edits land on their own (Accept edits / Auto) or
+/// wait for Apply (Always ask). A Tools chip shows for the local model.
 struct ChatPreflightChipRow: View {
     /// Compact variant collapses to a tighter pill row (used above composer
     /// after the first message). Welcome-state uses the regular size.
@@ -15,6 +16,13 @@ struct ChatPreflightChipRow: View {
     @AppStorage("chat.preflight.mode") private var modeRaw: String = PreflightMode.edit.rawValue
     @AppStorage("chat.preflight.permission") private var permissionRaw: String = PreflightPermission.askAlways.rawValue
     @AppStorage("chat.preflight.shellPolicy") private var shellRaw: String = PreflightShell.safe.rawValue
+    /// Tools in the local chat (search, repo map, web search, MCP servers).
+    /// Same key Settings → Local LLM writes, so both stay in sync.
+    @AppStorage(ChatService.localToolLoopFlagKey) private var localToolsEnabled: Bool = true
+    @AppStorage(UserDefaultsKeys.AI.provider) private var providerRaw: String = AIProvider.none.rawValue
+    /// Browser (browser-use in the user's Chrome). Lives in ~/.zion/mcp.json,
+    /// so it is read on appear rather than kept in UserDefaults.
+    @State private var browserState: BrowserBridge.State = .off
 
     enum PreflightMode: String, CaseIterable, Identifiable {
         case ask, edit, execute
@@ -26,6 +34,8 @@ struct ChatPreflightChipRow: View {
             case .execute: return "chat.preflight.mode.execute"
             }
         }
+        /// What the model may do in the project in this mode.
+        var hintKey: String { labelKey + ".hint" }
     }
 
     enum PreflightPermission: String, CaseIterable, Identifiable {
@@ -36,6 +46,14 @@ struct ChatPreflightChipRow: View {
             case .askAlways: return "chat.preflight.permission.askAlways"
             case .acceptEdits: return "chat.preflight.permission.acceptEdits"
             case .automatic: return "chat.preflight.permission.automatic"
+            }
+        }
+        /// One line under the menu that says what the current choice does.
+        var hintKey: String {
+            switch self {
+            case .askAlways: return "chat.preflight.permission.askAlways.hint"
+            case .acceptEdits: return "chat.preflight.permission.acceptEdits.hint"
+            case .automatic: return "chat.preflight.permission.automatic.hint"
             }
         }
         var tint: Color {
@@ -78,7 +96,125 @@ struct ChatPreflightChipRow: View {
             if mode == .execute {
                 shellChip
             }
+            if showsToolsChip {
+                toolsChip
+            }
+            browserChip
         }
+        .task { browserState = BrowserBridge.state() }
+    }
+
+    private var browserChip: some View {
+        Menu {
+            if browserState == .notInstalled {
+                Text(L10n("chat.preflight.browser.notInstalled.hint"))
+                Button(L10n("chat.preflight.browser.copyInstall")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(BrowserBridge.installCommand, forType: .string)
+                }
+                Button(L10n("chat.preflight.browser.checkAgain")) {
+                    browserState = BrowserBridge.state()
+                }
+            } else {
+                Button {
+                    setBrowser(true)
+                } label: {
+                    if browserState == .on {
+                        Label(L10n("chat.preflight.browser.on"), systemImage: "checkmark")
+                    } else {
+                        Text(L10n("chat.preflight.browser.on"))
+                    }
+                }
+                Button {
+                    setBrowser(false)
+                } label: {
+                    if browserState == .off {
+                        Label(L10n("chat.preflight.browser.off"), systemImage: "checkmark")
+                    } else {
+                        Text(L10n("chat.preflight.browser.off"))
+                    }
+                }
+            }
+            Divider()
+            Button(L10n("chat.preflight.browser.setupChrome")) { openChromeSetup() }
+            Text(L10n("chat.preflight.browser.hint"))
+        } label: {
+            chipLabel(
+                prefix: L10n("chat.preflight.browser"),
+                value: L10n(browserValueKey),
+                tint: browserState == .on ? Color.blue.opacity(0.15) : .clear
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n("chat.preflight.browser.hint"))
+    }
+
+    private var browserValueKey: String {
+        switch browserState {
+        case .on: return "chat.preflight.browser.on"
+        case .off: return "chat.preflight.browser.off"
+        case .notInstalled: return "chat.preflight.browser.notInstalled"
+        }
+    }
+
+    private func setBrowser(_ enabled: Bool) {
+        browserState = (try? BrowserBridge.setEnabled(enabled)) ?? BrowserBridge.state()
+        // Start (or stop) the server now, so the next message does not wait
+        // for browser-use to boot.
+        Task { await MCPClientPool.shared.warmFromDisk() }
+    }
+
+    /// chrome://inspect only opens from inside Chrome, so hand it to Chrome.
+    private func openChromeSetup() {
+        guard let url = URL(string: BrowserBridge.chromeSetupURL),
+              let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: BrowserBridge.chromeBundleID)
+        else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: chrome, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// The Tools switch only changes the local model's chat; cloud
+    /// providers always get their tools. Auto can route to local, so the
+    /// chip shows there too.
+    private var showsToolsChip: Bool {
+        let provider = AIProvider(rawValue: providerRaw) ?? .none
+        return provider == .local || provider == .auto
+    }
+
+    private var toolsChip: some View {
+        Menu {
+            Button {
+                localToolsEnabled = true
+            } label: {
+                if localToolsEnabled {
+                    Label(L10n("chat.preflight.tools.on"), systemImage: "checkmark")
+                } else {
+                    Text(L10n("chat.preflight.tools.on"))
+                }
+            }
+            Button {
+                localToolsEnabled = false
+            } label: {
+                if !localToolsEnabled {
+                    Label(L10n("chat.preflight.tools.off"), systemImage: "checkmark")
+                } else {
+                    Text(L10n("chat.preflight.tools.off"))
+                }
+            }
+            Divider()
+            Text(L10n("chat.preflight.tools.hint"))
+        } label: {
+            chipLabel(
+                prefix: L10n("chat.preflight.tools"),
+                value: L10n(localToolsEnabled ? "chat.preflight.tools.on" : "chat.preflight.tools.off"),
+                tint: .clear
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(L10n("chat.preflight.tools.hint"))
     }
 
     private var modeChip: some View {
@@ -94,6 +230,8 @@ struct ChatPreflightChipRow: View {
                     }
                 }
             }
+            Divider()
+            Text(L10n(mode.hintKey))
         } label: {
             chipLabel(
                 prefix: L10n("chat.preflight.mode"),
@@ -104,6 +242,7 @@ struct ChatPreflightChipRow: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .help(L10n(mode.hintKey))
     }
 
     private var permissionChip: some View {
@@ -119,6 +258,8 @@ struct ChatPreflightChipRow: View {
                     }
                 }
             }
+            Divider()
+            Text(L10n(permission.hintKey))
         } label: {
             chipLabel(
                 prefix: L10n("chat.preflight.permission"),
@@ -129,6 +270,7 @@ struct ChatPreflightChipRow: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .help(L10n(permission.hintKey))
     }
 
     private var shellChip: some View {

@@ -30,6 +30,7 @@ struct LocalLLMSettingsSection: View {
                 modelField
                 engineRow
                 autoStartRow
+                chatToolsRow
                 recommendedHint
                 timeoutStepper
                 warningsBlock
@@ -196,6 +197,19 @@ struct LocalLLMSettingsSection: View {
             Toggle(L10n("settings.ai.local.autostart"), isOn: $config.autoStartEnabled)
                 .disabled(config.engineKind == .custom)
             Text(L10n("settings.ai.local.autostart.hint"))
+                .font(DesignSystem.Typography.label)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Tools in the local chat. Same key as the composer's Tools chip.
+    @AppStorage(ChatService.localToolLoopFlagKey) private var localToolsEnabled: Bool = true
+
+    private var chatToolsRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(L10n("settings.ai.local.chatTools"), isOn: $localToolsEnabled)
+            Text(L10n("settings.ai.local.chatTools.hint"))
                 .font(DesignSystem.Typography.label)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

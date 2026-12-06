@@ -60,4 +60,14 @@ final class ChatServicePreflightPermissionTests: XCTestCase {
         let gate = !preflightBlocksAutoApply && ApprovalPolicy.current.autoCommit
         XCTAssertTrue(gate, "acceptEdits + auto policy must auto-apply at stream end")
     }
+
+    /// The chip itself decides: Accept edits and Auto apply edits even
+    /// when ApprovalPolicy is left on manual; Always ask (or unset) never does.
+    func test_preflightAutoApplies_followsChipOnly() {
+        ApprovalPolicy.set(.manual)
+        XCTAssertFalse(ChatService.preflightAutoAppliesEdits(nil))
+        XCTAssertFalse(ChatService.preflightAutoAppliesEdits("askAlways"))
+        XCTAssertTrue(ChatService.preflightAutoAppliesEdits("acceptEdits"))
+        XCTAssertTrue(ChatService.preflightAutoAppliesEdits("automatic"))
+    }
 }

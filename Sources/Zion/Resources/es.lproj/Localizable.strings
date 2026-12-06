@@ -3087,7 +3087,7 @@
 "chat.preflight.permission" = "Permiso";
 "chat.preflight.permission.askAlways" = "Preguntar siempre";
 "chat.preflight.permission.acceptEdits" = "Aceptar ediciones";
-"chat.preflight.permission.automatic" = "Automático";
+"chat.preflight.permission.automatic" = "Auto";
 "chat.preflight.shell" = "Ejecutar comandos";
 "chat.preflight.shell.off" = "No";
 "chat.preflight.shell.safe" = "Solo seguros";
@@ -3259,3 +3259,37 @@
 "chat.routing.switched" = "%@ falló, cambié a %@.";
 "chat.response.truncated" = "_Respuesta cortada en el límite de tokens. Pídeme que continúe._";
 "Ir" = "Ir";
+
+/* Local chat tools + permission hints */
+"chat.preflight.permission.askAlways.hint" = "Cada cambio en archivos y cada comando esperan tu OK.";
+"chat.preflight.permission.acceptEdits.hint" = "Los cambios en archivos se aplican solos (revísalos con git). Los comandos que no son de lectura preguntan.";
+"chat.preflight.permission.automatic.hint" = "Cambios en archivos, lecturas, builds y tests se ejecutan solos. Borrar, hacer push y otros comandos riesgosos siguen preguntando.";
+"chat.preflight.tools" = "Herramientas";
+"chat.preflight.tools.on" = "Activadas";
+"chat.preflight.tools.off" = "Desactivadas";
+"chat.preflight.tools.hint" = "Permite que el modelo local busque en el repositorio, la web y tus servidores MCP.";
+"settings.ai.local.chatTools" = "Herramientas en el chat local";
+"settings.ai.local.chatTools.hint" = "El modelo local puede buscar en el repositorio, la web y tus servidores MCP. Funciona con mlx_lm, Ollama, LM Studio y llama.cpp. También en el chip Herramientas del compositor.";
+"chat.preflight.mode.ask.hint" = "Lee y busca en el proyecto. No cambia nada.";
+"chat.preflight.mode.edit.hint" = "Lee, busca y edita archivos del proyecto.";
+"chat.preflight.mode.execute.hint" = "Edita archivos y ejecuta comandos (build, tests, git).";
+"chat.toolApproval.command.title" = "¿Ejecutar este comando?";
+"chat.toolApproval.edit.title" = "¿Aplicar este cambio?";
+"chat.toolApproval.allow" = "Permitir";
+"chat.toolApproval.skip" = "Omitir";
+"chat.toolApproval.changeHint" = "Preguntar menos: chip Permiso abajo";
+"chat.toolApproval.reason.askAlways" = "Permiso está en Preguntar siempre.";
+"chat.toolApproval.reason.other" = "Este comando puede cambiar cosas, así que te espera.";
+"chat.toolApproval.reason.dangerous" = "Este comando puede borrar, hacer push o salir del proyecto.";
+"chat.preflight.browser" = "Navegador";
+"chat.preflight.browser.on" = "Activado";
+"chat.preflight.browser.off" = "Desactivado";
+"chat.preflight.browser.notInstalled" = "No instalado";
+"chat.preflight.browser.notInstalled.hint" = "Necesita browser-use. Instálalo en Terminal y vuelve a comprobar.";
+"chat.preflight.browser.copyInstall" = "Copiar comando de instalación";
+"chat.preflight.browser.checkAgain" = "Comprobar de nuevo";
+"chat.preflight.browser.setupChrome" = "Configurar Chrome…";
+"chat.preflight.browser.hint" = "Permite que el chat abra páginas y haga clic en tu Chrome. La primera vez: activa la depuración remota en Chrome y pulsa Permitir.";
+"chat.toolApproval.browser.title" = "¿Usar tu navegador?";
+"chat.toolApproval.allowForChat" = "Permitir en este chat";
+"chat.toolApproval.reason.browser" = "Esto actúa en tu Chrome, donde tienes sesión iniciada.";
