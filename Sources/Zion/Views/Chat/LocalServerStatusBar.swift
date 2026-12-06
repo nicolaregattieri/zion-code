@@ -173,3 +173,39 @@ struct LocalServerStatusBar_Previews: PreviewProvider {
     }
 }
 #endif
+
+/// Shown above the composer while the local model starts and loads, so a
+/// slow first answer reads as "loading", not as stuck.
+struct LocalModelLoadingPill: View {
+    let modelName: String
+
+    var body: some View {
+        HStack(spacing: DesignSystem.Spacing.iconTextGap) {
+            ProgressView()
+                .controlSize(.small)
+            Text(L10n("chat.local.loading"))
+                .font(DesignSystem.Typography.label)
+                .foregroundStyle(.primary)
+            if !modelName.isEmpty {
+                Text("· \(modelName)")
+                    .font(DesignSystem.Typography.label)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background(
+            RoundedRectangle(cornerRadius: DesignSystem.Spacing.cardCornerRadius, style: .continuous)
+                .fill(.ultraThinMaterial)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignSystem.Spacing.cardCornerRadius, style: .continuous)
+                .stroke(DesignSystem.Colors.glassBorderDark, lineWidth: 0.5)
+        )
+        .help(L10n("chat.local.loading.help"))
+        .accessibilityElement(children: .combine)
+    }
+}

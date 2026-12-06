@@ -379,6 +379,12 @@ struct ChatScreen: View {
         }
     }
 
+    /// Loads the local model ahead of the first message when it's the one
+    /// that will answer (see `LocalModelWarmup.shouldPrewarm`).
+    private func prewarmLocal() {
+        LocalModelWarmup.shared.prewarmIfUseful(provider: provider, suppressed: chat.localSessionSuppressed)
+    }
+
     private var composerArea: some View {
         composerView
             .onAppear {
@@ -398,9 +404,16 @@ struct ChatScreen: View {
                 guidanceCandidates = scan.candidates
                 guidanceDecisionMade = ProjectGuidanceImporter.shared.hasDecided(for: repo)
             }
+            // Load the local model now so the first answer doesn't wait.
+            prewarmLocal()
         }
         .onDisappear {
             memoryMonitor.stop()
+        }
+        .onChange(of: providerRaw) { prewarmLocal() }
+        .onChange(of: LocalModelWarmup.shared.isLoading) { _, loading in
+            // Show the status bar as soon as the model is up.
+            if !loading { Task { await memoryMonitor.pollOnce() } }
         }
     }
 
@@ -475,6 +488,10 @@ struct ChatScreen: View {
         // Phase 6 — recompute the auto-context chip row whenever the
         // composer text settles. Debounced via `.task(id:)` so each new
         // keystroke supersedes the previous query without piling tasks.
+        // First keystroke: start loading the local model while they type.
+        .onChange(of: composerText) { oldText, newText in
+            if oldText.isEmpty, !newText.isEmpty { prewarmLocal() }
+        }
         .task(id: composerText) {
             try? await Task.sleep(nanoseconds: 350_000_000)
             await chat.refreshPendingContext(for: composerText)
@@ -529,6 +546,9 @@ struct ChatScreen: View {
                         autoStartBannerDismissed = true
                     }
                 )
+            }
+            if LocalModelWarmup.shared.isLoading {
+                LocalModelLoadingPill(modelName: localConfig.modelName)
             }
             if memoryMonitor.localServerRSSBytes != nil {
                 LocalServerStatusBar(

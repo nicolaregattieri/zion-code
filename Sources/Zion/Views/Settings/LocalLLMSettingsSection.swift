@@ -30,6 +30,7 @@ struct LocalLLMSettingsSection: View {
                 modelField
                 engineRow
                 autoStartRow
+                idleUnloadRow
                 chatToolsRow
                 recommendedHint
                 timeoutStepper
@@ -197,6 +198,30 @@ struct LocalLLMSettingsSection: View {
             Toggle(L10n("settings.ai.local.autostart"), isOn: $config.autoStartEnabled)
                 .disabled(config.engineKind == .custom)
             Text(L10n("settings.ai.local.autostart.hint"))
+                .font(DesignSystem.Typography.label)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Minutes without use before the local model is unloaded (0 = never).
+    @AppStorage(LocalServerIdleSentinel.defaultsKey) private var idleMinutes: Int = LocalServerIdleSentinel.defaultTimeoutMinutes
+
+    private var idleUnloadRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker(L10n("settings.ai.local.idleUnload"), selection: $idleMinutes) {
+                ForEach(LocalServerIdleSentinel.timeoutChoices, id: \.self) { minutes in
+                    if minutes == 0 {
+                        Text(L10n("settings.ai.local.idleUnload.never")).tag(0)
+                    } else {
+                        Text(L10n("settings.ai.local.idleUnload.minutes", minutes)).tag(minutes)
+                    }
+                }
+            }
+            .disabled(!config.autoStartEnabled || config.engineKind == .custom)
+            Text(L10n(config.autoStartEnabled && config.engineKind != .custom
+                      ? "settings.ai.local.idleUnload.hint"
+                      : "settings.ai.local.idleUnload.needsAutostart"))
                 .font(DesignSystem.Typography.label)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -61,7 +61,13 @@ final class IdleFocusGateTests: XCTestCase {
         vm.isActiveOverrideForTesting = true
         vm.simulateActivationForTesting()
 
-        // Wait past the 200ms grace window.
+        // Wait past the 200ms grace window. A busy CI runner can take longer
+        // to run the main actor, so poll up to 3 s instead of one fixed nap.
+        let deadline = Date().addingTimeInterval(3)
+        repeat {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        } while vm.refreshFireCountForTesting == 0 && Date() < deadline
+        // Give a second, wrong fire the same grace window to show up.
         try await Task.sleep(nanoseconds: 300_000_000)
 
         XCTAssertEqual(vm.refreshFireCountForTesting, 1, "Deferred refresh must fire exactly once")

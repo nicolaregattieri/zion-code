@@ -208,7 +208,10 @@ actor LocalServerLauncher {
     /// to exit. We do NOT rely on a persisted PID — the process may have died
     /// and the OS may have recycled the id, so port lookup is the source of
     /// truth.
-    func stop(config: LocalLLMConfig) async -> StopOutcome {
+    ///
+    /// `onlyKnownEngines` (idle unload) leaves alone any listener that isn't
+    /// an engine Zion knows how to start again.
+    func stop(config: LocalLLMConfig, onlyKnownEngines: Bool = false) async -> StopOutcome {
         guard await probe(config) else { return .notRunning }
 
         guard let port = URL(string: config.serverURL)?.port else {
@@ -242,6 +245,10 @@ actor LocalServerLauncher {
 
         guard let pid = pids.first else { return .noOwnerProcess }
 
+        if onlyKnownEngines, !Self.isKnownEngine(command: Self.commandLine(pid: pid) ?? "") {
+            return .noOwnerProcess
+        }
+
         Darwin.kill(pid, SIGTERM)
 
         // Grace period: poll up to 2 s for the process to actually exit.
@@ -255,6 +262,31 @@ actor LocalServerLauncher {
             Darwin.kill(pid, SIGKILL)
         }
         return .stopped(pid: pid)
+    }
+
+    /// Engines Zion can start again; anything else is user-managed.
+    static let knownEngineCommands = ["mlx_lm.server", "mlx_lm server", "ollama serve", "llama-server", "lms server"]
+
+    static func isKnownEngine(command: String) -> Bool {
+        knownEngineCommands.contains { command.contains($0) }
+    }
+
+    /// The full command line of a process, from `ps`.
+    static func commandLine(pid: Int32) -> String? {
+        let ps = "/bin/ps"
+        guard FileManager.default.isExecutableFile(atPath: ps) else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: ps)
+        process.arguments = ["-p", String(pid), "-o", "command="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch { return nil }
+        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Orphan sweep (launch)
