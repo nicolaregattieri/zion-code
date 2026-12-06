@@ -3087,7 +3087,7 @@
 "chat.preflight.permission" = "Permiso";
 "chat.preflight.permission.askAlways" = "Preguntar siempre";
 "chat.preflight.permission.acceptEdits" = "Aceptar ediciones";
-"chat.preflight.permission.automatic" = "Automático";
+"chat.preflight.permission.automatic" = "Auto";
 "chat.preflight.shell" = "Ejecutar comandos";
 "chat.preflight.shell.off" = "No";
 "chat.preflight.shell.safe" = "Solo seguros";
@@ -3259,3 +3259,14 @@
 "chat.routing.switched" = "%@ falló, cambié a %@.";
 "chat.response.truncated" = "_Respuesta cortada en el límite de tokens. Pídeme que continúe._";
 "Ir" = "Ir";
+
+/* Local chat tools + permission hints */
+"chat.preflight.permission.askAlways.hint" = "Cada edición espera a que hagas clic en Aplicar.";
+"chat.preflight.permission.acceptEdits.hint" = "Las ediciones en archivos del proyecto se aplican solas. Revísalas con git.";
+"chat.preflight.permission.automatic.hint" = "Ediciones y comandos seguros se ejecutan solos. Borrar, hacer push o tocar fuera del proyecto sigue preguntando.";
+"chat.preflight.tools" = "Herramientas";
+"chat.preflight.tools.on" = "Activadas";
+"chat.preflight.tools.off" = "Desactivadas";
+"chat.preflight.tools.hint" = "Permite que el modelo local busque en el repositorio, la web y tus servidores MCP.";
+"settings.ai.local.chatTools" = "Herramientas en el chat local";
+"settings.ai.local.chatTools.hint" = "El modelo local puede buscar en el repositorio, la web y tus servidores MCP. Funciona con mlx_lm, Ollama, LM Studio y llama.cpp. También en el chip Herramientas del compositor.";

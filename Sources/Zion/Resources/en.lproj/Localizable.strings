@@ -3063,7 +3063,7 @@
 "chat.preflight.permission" = "Permission";
 "chat.preflight.permission.askAlways" = "Always ask";
 "chat.preflight.permission.acceptEdits" = "Accept edits";
-"chat.preflight.permission.automatic" = "Automatic";
+"chat.preflight.permission.automatic" = "Auto";
 "chat.preflight.shell" = "Run commands";
 "chat.preflight.shell.off" = "No";
 "chat.preflight.shell.safe" = "Safe only";
@@ -3235,3 +3235,14 @@
 "chat.routing.switched" = "%@ failed, switched to %@.";
 "chat.response.truncated" = "_Reply cut off at the output token limit. Ask me to continue._";
 "Ir" = "Go";
+
+/* Local chat tools + permission hints */
+"chat.preflight.permission.askAlways.hint" = "Every edit waits for you to click Apply.";
+"chat.preflight.permission.acceptEdits.hint" = "Edits to project files land on their own. Review them with git.";
+"chat.preflight.permission.automatic.hint" = "Edits and safe commands run on their own. Deleting, pushing and anything outside the project still ask.";
+"chat.preflight.tools" = "Tools";
+"chat.preflight.tools.on" = "On";
+"chat.preflight.tools.off" = "Off";
+"chat.preflight.tools.hint" = "Lets the local model search the repo, the web and your MCP servers.";
+"settings.ai.local.chatTools" = "Tools in the local chat";
+"settings.ai.local.chatTools.hint" = "The local model can search the repo, the web and your MCP servers. Works with mlx_lm, Ollama, LM Studio and llama.cpp. Also in the composer's Tools chip.";

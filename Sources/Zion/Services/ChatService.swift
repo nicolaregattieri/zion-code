@@ -781,10 +781,10 @@ final class ChatService {
                     // approval card stays as the only way through. Fixes
                     // the trust regression where edits landed on disk
                     // before the user clicked Apply (screenshot #54/#56).
-                    let preflight = UserDefaults.standard.string(forKey: "chat.preflight.permission") ?? "askAlways"
-                    let preflightBlocksAutoApply = (preflight == "askAlways")
-                    if !preflightBlocksAutoApply,
-                       ApprovalPolicy.current.autoCommit,
+                    // "Accept edits" and "Auto" apply on their own; the chip
+                    // is the one control the user sees, so it no longer also
+                    // needs ApprovalPolicy.autoCommit set in Settings.
+                    if Self.preflightAutoAppliesEdits(UserDefaults.standard.string(forKey: "chat.preflight.permission")),
                        let assistantTuple = self.findAssistantMessage(messageID: assistantID),
                        let pendingBlocks = self.threads[assistantTuple.tIdx]
                             .messages[assistantTuple.mIdx]
@@ -924,7 +924,8 @@ final class ChatService {
             // BEFORE we build the system prompt. Without this the routing
             // block in the prompt is empty on the first turn and the
             // model has no idea when to reach for context-mode / etc.
-            if Self.nativeToolLoopEnabled {
+            if Self.nativeToolLoopEnabled
+                || (resolved == .local && Self.localToolLoopEnabled && self.streamProvider == nil) {
                 await MCPClientPool.shared.warmFromDisk()
                 _ = await MCPConfigBuilder.allToolsIncludingUserServers(store: MCPRegistryStore())
                 await self.refreshMCPRoutingInstructions()
@@ -1121,7 +1122,7 @@ final class ChatService {
     private func runLocalStream(payload: AIPromptPayload, assistantID: UUID) async {
         let config = AIClient.loadLocalConfig() ?? LocalLLMConfig()
         let modelID = config.modelName.isEmpty ? LocalLLMConfig().modelName : config.modelName
-        let maxTokens = 2048
+        let maxTokens = Self.chatMaxOutputTokens
         let threadID = activeThreadID
 
         // Mark the local server as in-use so the idle watchdog will not
@@ -1643,8 +1644,26 @@ final class ChatService {
     ) async throws {
         switch provider {
         case .local:
-            if Self.nativeToolLoopEnabled {
-                try await self.runLocalNativeToolLoop(payload: payload, assistantID: assistantID)
+            // Tools in the local chat are ON by default (composer "Tools"
+            // chip / Settings → Local LLM). Tests that inject `streamProvider`
+            // keep the plain stream path they were written against.
+            let useToolLoop = Self.nativeToolLoopEnabled
+                || (Self.localToolLoopEnabled && self.streamProvider == nil)
+            if useToolLoop {
+                do {
+                    try await self.runLocalNativeToolLoop(payload: payload, assistantID: assistantID)
+                } catch {
+                    // A server that rejects `tools` (old llama.cpp builds,
+                    // some proxies) fails before any text arrives. Fall back
+                    // to the plain chat so the user still gets an answer.
+                    if Task.isCancelled || !self.assistantContentIsEmpty(id: assistantID) { throw error }
+                    DiagnosticLogger.shared.log(
+                        .warn,
+                        "local tool loop failed before any output, falling back to plain stream: \(error.localizedDescription)",
+                        source: "ChatService"
+                    )
+                    await self.runLocalStream(payload: payload, assistantID: assistantID)
+                }
             } else {
                 await self.runLocalStream(payload: payload, assistantID: assistantID)
             }
@@ -2029,7 +2048,7 @@ final class ChatService {
         )
     }
 
-    fileprivate func attachToolEventToAssistant(assistantID: UUID, id: String, status: ToolEventStatus, output: String?) {
+    func attachToolEventToAssistant(assistantID: UUID, id: String, status: ToolEventStatus, output: String?) {
         for tIdx in threads.indices {
             if let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == assistantID }) {
                 var events = threads[tIdx].messages[mIdx].toolEvents ?? []
@@ -2333,6 +2352,19 @@ final class ChatService {
         if applied == total { return .done(total) }
         if let idx = firstFailedIdx { return .stopped(at: idx) }
         return .ready(total)
+    }
+
+    /// Whether the composer's Permission chip lets proposed edits land
+    /// without an Apply click. Unset means "Always ask".
+    nonisolated static func preflightAutoAppliesEdits(_ raw: String?) -> Bool {
+        raw == "acceptEdits" || raw == "automatic"
+    }
+
+    /// True when the assistant bubble has no visible text yet.
+    func assistantContentIsEmpty(id: UUID) -> Bool {
+        guard let tuple = findAssistantMessage(messageID: id) else { return true }
+        return threads[tuple.tIdx].messages[tuple.mIdx].content
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func findAssistantMessage(messageID: UUID) -> (tIdx: Int, mIdx: Int)? {

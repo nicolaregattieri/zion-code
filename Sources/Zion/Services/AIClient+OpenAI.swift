@@ -121,14 +121,16 @@ extension AIClient {
         authField: String?,
         authValue: String?,
         bodyData: Data,
-        urlSession: URLSession
+        urlSession: URLSession,
+        timeout: TimeInterval = 60
     ) -> AsyncThrowingStream<StreamEvent, Error> {
         return streamOpenAICompatWithToolsImpl(
             url: url,
             authField: authField,
             authValue: authValue,
             bodyData: bodyData,
-            urlSession: urlSession
+            urlSession: urlSession,
+            timeout: timeout
         )
     }
 
@@ -166,7 +168,8 @@ extension AIClient {
         authField: String?,
         authValue: String?,
         bodyData: Data,
-        urlSession: URLSession
+        urlSession: URLSession,
+        timeout: TimeInterval = 60
     ) -> AsyncThrowingStream<StreamEvent, Error> {
 
         return AsyncThrowingStream { continuation in
@@ -175,7 +178,7 @@ extension AIClient {
                     var request = URLRequest(url: url)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    request.timeoutInterval = 60
+                    request.timeoutInterval = timeout
 
                     if let field = authField, let value = authValue {
                         request.setValue(value, forHTTPHeaderField: field)
@@ -214,53 +217,73 @@ extension AIClient {
                     }
                     var toolAccumulators: [Int: ToolAccumulator] = [:]
 
+                    // Emits toolCallComplete for every accumulated call, in
+                    // index order. Called on finish_reason "tool_calls" and,
+                    // defensively, at [DONE] / end of stream: some local
+                    // servers end a tool turn with finish_reason "stop".
+                    func flushToolCalls() {
+                        for idx in toolAccumulators.keys.sorted() {
+                            let acc = toolAccumulators[idx]!
+                            let argsData = acc.argsBuffer.data(using: .utf8) ?? Data()
+                            let args = (try? JSONSerialization.jsonObject(with: argsData) as? [String: Any]) ?? [:]
+                            let callID = acc.id.isEmpty ? "call_\(idx)_\(UUID().uuidString.prefix(8))" : acc.id
+                            continuation.yield(.toolCallComplete(id: callID, name: acc.name, arguments: args))
+                        }
+                        toolAccumulators.removeAll()
+                    }
+
                     for try await line in asyncBytes.lines {
-                        guard let event = Self.parseOpenAIToolSSELine(line) else { continue }
-
-                        switch event {
-                        case let .textDelta(text):
-                            if !text.isEmpty {
-                                continuation.yield(.textDelta(text))
-                            }
-
-                        case let .toolCallChunk(index, id, name, argsChunk):
-                            if var acc = toolAccumulators[index] {
-                                // Continuation chunk — accumulate args
-                                acc.argsBuffer += argsChunk
-                                toolAccumulators[index] = acc
-                                if !argsChunk.isEmpty {
-                                    continuation.yield(.toolCallArgsDelta(id: acc.id, jsonChunk: argsChunk))
+                        for event in Self.parseOpenAIToolSSELineEvents(line) {
+                            switch event {
+                            case let .textDelta(text):
+                                if !text.isEmpty {
+                                    continuation.yield(.textDelta(text))
                                 }
-                            } else {
-                                // First chunk for this tool call index — initialise
-                                let startID = id ?? ""
-                                let startName = name ?? ""
-                                toolAccumulators[index] = ToolAccumulator(id: startID, name: startName, argsBuffer: argsChunk)
-                                if !startID.isEmpty || !startName.isEmpty {
-                                    continuation.yield(.toolCallStart(id: startID, name: startName))
-                                }
-                                if !argsChunk.isEmpty {
-                                    continuation.yield(.toolCallArgsDelta(id: startID, jsonChunk: argsChunk))
-                                }
-                            }
 
-                        case .finishToolCalls:
-                            // Emit toolCallComplete for each accumulated tool call, in index order
-                            for idx in toolAccumulators.keys.sorted() {
-                                let acc = toolAccumulators[idx]!
-                                let argsData = acc.argsBuffer.data(using: .utf8) ?? Data()
-                                let args = (try? JSONSerialization.jsonObject(with: argsData) as? [String: Any]) ?? [:]
-                                continuation.yield(.toolCallComplete(id: acc.id, name: acc.name, arguments: args))
-                            }
-                            toolAccumulators.removeAll()
+                            case let .toolCallChunk(rawIndex, id, name, argsChunk):
+                                // Servers that omit `index` send every call as
+                                // index 0; a new id on an occupied slot is a new
+                                // call, not more arguments for the old one.
+                                var index = rawIndex
+                                if let existing = toolAccumulators[index], let id, !id.isEmpty,
+                                   !existing.id.isEmpty, existing.id != id {
+                                    index = (toolAccumulators.keys.max() ?? index) + 1
+                                }
+                                if var acc = toolAccumulators[index] {
+                                    // Continuation chunk — accumulate args
+                                    acc.argsBuffer += argsChunk
+                                    if acc.id.isEmpty, let id, !id.isEmpty { acc.id = id }
+                                    if acc.name.isEmpty, let name, !name.isEmpty { acc.name = name }
+                                    toolAccumulators[index] = acc
+                                    if !argsChunk.isEmpty {
+                                        continuation.yield(.toolCallArgsDelta(id: acc.id, jsonChunk: argsChunk))
+                                    }
+                                } else {
+                                    // First chunk for this tool call index — initialise
+                                    let startID = id ?? ""
+                                    let startName = name ?? ""
+                                    toolAccumulators[index] = ToolAccumulator(id: startID, name: startName, argsBuffer: argsChunk)
+                                    if !startID.isEmpty || !startName.isEmpty {
+                                        continuation.yield(.toolCallStart(id: startID, name: startName))
+                                    }
+                                    if !argsChunk.isEmpty {
+                                        continuation.yield(.toolCallArgsDelta(id: startID, jsonChunk: argsChunk))
+                                    }
+                                }
 
-                        case .done:
-                            continuation.yield(.done)
-                            continuation.finish()
-                            return
+                            case .finishToolCalls:
+                                flushToolCalls()
+
+                            case .done:
+                                flushToolCalls()
+                                continuation.yield(.done)
+                                continuation.finish()
+                                return
+                            }
                         }
                     }
 
+                    flushToolCalls()
                     continuation.yield(.done)
                     continuation.finish()
                 } catch let error as AIError {
@@ -282,44 +305,69 @@ extension AIClient {
     }
 
     /// Parses a single SSE data line from the OpenAI (or compat) streaming API.
-    /// Returns nil for non-data lines and unrecognised payloads.
+    /// Returns nil for non-data lines and unrecognised payloads. Kept for
+    /// callers that expect one event per line; returns the most relevant
+    /// event when a line carries several.
     static func parseOpenAIToolSSELine(_ line: String) -> OpenAIToolSSEEvent? {
+        let events = parseOpenAIToolSSELineEvents(line)
+        if events.contains(where: { if case .finishToolCalls = $0 { return true } else { return false } }) {
+            return .finishToolCalls
+        }
+        return events.first
+    }
+
+    /// Parses one SSE data line into every event it carries, in order:
+    /// text, then each tool_call chunk, then the tool_calls finish marker.
+    /// Local servers (mlx_lm, llama.cpp, LM Studio) can put content and
+    /// tool_calls in the same delta, several tool_calls in one delta, and
+    /// the finish_reason on the same chunk as the last tool_call.
+    static func parseOpenAIToolSSELineEvents(_ line: String) -> [OpenAIToolSSEEvent] {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = "data: "
-        guard trimmed.hasPrefix(prefix) else { return nil }
+        guard trimmed.hasPrefix("data:") else { return [] }
 
-        let payload = String(trimmed.dropFirst(prefix.count))
+        let payload = String(trimmed.dropFirst("data:".count))
+            .trimmingCharacters(in: .whitespaces)
 
-        if payload == "[DONE]" { return .done }
+        if payload == "[DONE]" { return [.done] }
 
         guard let jsonData = payload.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
-              let firstChoice = choices.first else { return nil }
+              let firstChoice = choices.first else { return [] }
 
-        // Check finish_reason first
+        var events: [OpenAIToolSSEEvent] = []
+
+        if let delta = firstChoice["delta"] as? [String: Any] {
+            if let content = delta["content"] as? String, !content.isEmpty {
+                events.append(.textDelta(content))
+            }
+            if let toolCalls = delta["tool_calls"] as? [[String: Any]] {
+                for (position, call) in toolCalls.enumerated() {
+                    let index = call["index"] as? Int ?? position
+                    let id = call["id"] as? String
+                    let function = call["function"] as? [String: Any]
+                    let name = function?["name"] as? String
+                    let argsChunk: String
+                    if let raw = function?["arguments"] as? String {
+                        argsChunk = raw
+                    } else if let object = function?["arguments"] as? [String: Any],
+                              let data = try? JSONSerialization.data(withJSONObject: object),
+                              let text = String(data: data, encoding: .utf8) {
+                        // A few servers send arguments as an object, not a string.
+                        argsChunk = text
+                    } else {
+                        argsChunk = ""
+                    }
+                    events.append(.toolCallChunk(index: index, id: id, name: name, argsChunk: argsChunk))
+                }
+            }
+        }
+
         if let finishReason = firstChoice["finish_reason"] as? String,
            finishReason == "tool_calls" {
-            return .finishToolCalls
+            events.append(.finishToolCalls)
         }
 
-        guard let delta = firstChoice["delta"] as? [String: Any] else { return nil }
-
-        // Text content
-        if let content = delta["content"] as? String {
-            return .textDelta(content)
-        }
-
-        // Tool calls
-        if let toolCalls = delta["tool_calls"] as? [[String: Any]],
-           let firstToolCall = toolCalls.first {
-            let index = firstToolCall["index"] as? Int ?? 0
-            let id = firstToolCall["id"] as? String
-            let name = (firstToolCall["function"] as? [String: Any])?["name"] as? String
-            let argsChunk = (firstToolCall["function"] as? [String: Any])?["arguments"] as? String ?? ""
-            return .toolCallChunk(index: index, id: id, name: name, argsChunk: argsChunk)
-        }
-
-        return nil
+        return events
     }
 }
