@@ -3281,6 +3281,11 @@
 "chat.toolApproval.reason.askAlways" = "Permiso está en Preguntar siempre.";
 "chat.toolApproval.reason.other" = "Este comando puede cambiar cosas, así que te espera.";
 "chat.toolApproval.reason.dangerous" = "Este comando puede borrar, hacer push o salir del proyecto.";
+"chat.preflight.search" = "Búsqueda";
+"chat.preflight.search.off" = "Desactivada";
+"chat.preflight.search.needsKey" = "%@ (necesita clave)";
+"chat.preflight.search.settings" = "Claves y dirección de SearXNG…";
+"chat.preflight.search.hint" = "Permite que el chat busque en la web y lea páginas. DuckDuckGo no necesita clave. Desactivada apaga ambas cosas.";
 "chat.preflight.browser" = "Navegador";
 "chat.preflight.browser.on" = "Activado";
 "chat.preflight.browser.off" = "Desactivado";

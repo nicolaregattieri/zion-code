@@ -148,7 +148,7 @@ enum MCPConfigBuilder {
     /// surface bash here so the LLM only learns about it when the user has
     /// explicitly turned the composer pill on.
     static func allTools() -> [MCPToolDescriptor] {
-        let tools: [MCPToolDescriptor] = [
+        var tools: [MCPToolDescriptor] = [
             repoMapDescriptor(),
             findSymbolDescriptor(),
             symbolsDescriptor(),
@@ -156,9 +156,13 @@ enum MCPConfigBuilder {
             retrieveMoreDescriptor(),
             installMCPServerDescriptor(),
             createSkillDescriptor(),
-            useSkillDescriptor(),
-            webSearchDescriptor()
+            useSkillDescriptor()
         ]
+        // Search chip: web_search and web_fetch come and go together.
+        if WebSearchSettings.isEnabled {
+            tools.append(webSearchDescriptor())
+            tools.append(webFetchDescriptor())
+        }
         // `bash` is a workspace tool now (ChatService.workspaceToolDescriptors),
         // gated by the Mode chip and the Shell pill, and run by the chat so it
         // can ask the user first.
@@ -249,6 +253,8 @@ enum MCPConfigBuilder {
             return try await dispatchUseSkill(args: args)
         case "web_search":
             return try await dispatchWebSearch(args: args)
+        case "web_fetch":
+            return try await dispatchWebFetch(args: args)
         default:
             let data = try JSONSerialization.data(withJSONObject: args)
             let safe = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]

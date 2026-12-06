@@ -3257,6 +3257,11 @@
 "chat.toolApproval.reason.askAlways" = "Permission is set to Always ask.";
 "chat.toolApproval.reason.other" = "This command can change things, so it waits for you.";
 "chat.toolApproval.reason.dangerous" = "This command can delete, push or reach outside the project.";
+"chat.preflight.search" = "Search";
+"chat.preflight.search.off" = "Off";
+"chat.preflight.search.needsKey" = "%@ (needs a key)";
+"chat.preflight.search.settings" = "Keys and SearXNG address…";
+"chat.preflight.search.hint" = "Lets the chat search the web and read pages. DuckDuckGo needs no key. Off turns off both.";
 "chat.preflight.browser" = "Browser";
 "chat.preflight.browser.on" = "On";
 "chat.preflight.browser.off" = "Off";

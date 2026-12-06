@@ -56,7 +56,8 @@ extension ChatService {
         let browserToolCount = await MCPClientPool.shared.toolNames(ofServer: BrowserBridge.serverID).count
         let turnPayload = Self.payloadAppendingSystem(
             payload,
-            Self.workspaceGuidance(toolNames: toolNames) + Self.browserGuidance(browserToolCount: browserToolCount)
+            Self.workspaceGuidance(toolNames: toolNames) + Self.webGuidance(toolNames: toolNames)
+                + Self.browserGuidance(browserToolCount: browserToolCount)
         )
         let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames) && browserToolCount == 0
             ? Self.openAIMaxToolLoopRounds

@@ -11,7 +11,7 @@ struct WebSearchSettingsSection: View {
     @State private var saveBannerVisible = false
 
     private var engine: WebSearchEngine {
-        WebSearchEngine(rawValue: engineRaw) ?? .tavily
+        WebSearchEngine(rawValue: engineRaw) ?? .duckduckgo
     }
 
     var body: some View {
@@ -35,13 +35,13 @@ struct WebSearchSettingsSection: View {
             if engine == .searxng {
                 HStack {
                     Text(L10n("settings.webSearch.searxng.url"))
-                    TextField("https://search.example.com", text: $searxngURL)
+                    TextField(WebSearchSettings.localSearxngURL, text: $searxngURL)
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: searxngURL) { _, new in
                             WebSearchSettings.searxngURL = new
                         }
                 }
-            } else {
+            } else if engine.needsKey {
                 HStack {
                     Text(L10n("settings.webSearch.apiKey"))
                     if keyVisible {
