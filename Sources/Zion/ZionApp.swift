@@ -320,6 +320,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // llama-server / lms). It was spawned with stdio detached so it
         // outlives Zion crashes; we explicitly SIGTERM here on clean quit.
         LocalServerLauncher.stopActiveConfigSync()
+        // Same for the mlx-audio voice server, if Zion started one.
+        MLXAudioServer.stopSync()
     }
 
     private func registerFonts() {

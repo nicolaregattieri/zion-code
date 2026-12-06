@@ -84,11 +84,21 @@ struct ChatMessageBubble: View {
                     // always so the whole bubble does NOT re-evaluate on
                     // hover — AssistantMarkdown rendering glitches under
                     // parent recompose (Image #66 — text vanished, copy stayed).
-                    MessageCopyButton(content: message.content)
+                    HStack(spacing: DesignSystem.Spacing.standard) {
+                        MessageCopyButton(content: message.content)
+                        MessageSpeakButton(content: message.content, id: message.id)
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Read new answers aloud when the Voice chip's "Read answers aloud" is on.
+        .onChange(of: message.isStreaming) { wasStreaming, isStreaming in
+            guard wasStreaming, !isStreaming, VoiceSettings.autoRead,
+                  !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return }
+            SpeechOutputService.shared.speak(message.content, id: message.id)
+        }
     }
 }
 
@@ -188,5 +198,51 @@ private struct MessageCopyButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+/// Reads the answer aloud with the voice picked in the Voice chip. Pressing
+/// it again stops.
+private struct MessageSpeakButton: View {
+    let content: String
+    let id: UUID
+    @State private var hovering = false
+
+    var body: some View {
+        let speech = SpeechOutputService.shared
+        let active = speech.speakingID == id
+        HStack(spacing: DesignSystem.Spacing.iconInlineGap) {
+            button(speech: speech, active: active)
+            // mlx-audio couldn't speak, so the macOS voice is reading: say why.
+            if active, let notice = speech.notice {
+                Text(notice)
+                    .font(DesignSystem.Typography.meta)
+                    .foregroundStyle(DesignSystem.Colors.textTertiary)
+                    .lineLimit(1)
+                    .help(notice)
+            }
+        }
+    }
+
+    private func button(speech: SpeechOutputService, active: Bool) -> some View {
+        Button {
+            speech.toggle(content, id: id)
+        } label: {
+            HStack(spacing: DesignSystem.Spacing.iconInlineGap) {
+                if active && speech.isPreparing {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: active ? "stop.fill" : "speaker.wave.2")
+                }
+                Text(L10n(active ? (speech.isPreparing ? "voice.preparing" : "voice.stop") : "voice.listen"))
+            }
+            .font(DesignSystem.Typography.metaSemibold)
+            .foregroundStyle(active ? DesignSystem.Colors.textPrimary : DesignSystem.Colors.textTertiary)
+            .opacity(active ? 1.0 : (hovering ? 1.0 : 0.55))
+            .animation(.easeInOut(duration: 0.18), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(L10n("voice.listen.help"))
     }
 }
