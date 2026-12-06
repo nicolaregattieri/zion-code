@@ -498,7 +498,8 @@ struct ChatScreen: View {
                 ToolApprovalCard(
                     request: approval,
                     onAllow: { chat.resolveToolApproval(allow: true) },
-                    onSkip: { chat.resolveToolApproval(allow: false) }
+                    onSkip: { chat.resolveToolApproval(allow: false) },
+                    onAllowForChat: { chat.resolveToolApproval(allow: true, forRestOfChat: true) }
                 )
             }
             if !guidanceCandidates.isEmpty && !guidanceDecisionMade, let repo = repoURL {

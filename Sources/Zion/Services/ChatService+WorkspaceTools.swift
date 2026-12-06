@@ -4,12 +4,12 @@ import Foundation
 /// file change while Permission is "Always ask". Shown as a card above the
 /// composer with Allow / Skip.
 struct ToolApprovalRequest: Identifiable, Equatable {
-    enum Kind: Equatable { case command, edit }
+    enum Kind: Equatable { case command, edit, browser }
     let id = UUID()
     let kind: Kind
-    /// The command, or the file's path.
+    /// The command, the file's path, or the browser step's name.
     let title: String
-    /// The diff for a file change; empty for a command.
+    /// The diff for a file change, the arguments of a browser step; empty for a command.
     let detail: String
     /// L10n key for why this one asks (e.g. "deletes or pushes").
     let reasonKey: String
@@ -125,7 +125,11 @@ extension ChatService {
     }
 
     /// Answers the card. Safe to call when nothing is pending.
-    func resolveToolApproval(allow: Bool) {
+    /// `forRestOfChat` (browser steps only) stops asking in this chat.
+    func resolveToolApproval(allow: Bool, forRestOfChat: Bool = false) {
+        if allow, forRestOfChat, pendingToolApproval?.kind == .browser {
+            browserAllowedThreadIDs.insert(activeThreadID)
+        }
         let continuation = toolApprovalContinuation
         toolApprovalContinuation = nil
         pendingToolApproval = nil
@@ -209,6 +213,42 @@ extension ChatService {
         return await runWorkspaceTool(name: name, args: args)
     }
 
+    // MARK: - Browser
+
+    /// Browser steps act in the user's own Chrome, where they are signed in,
+    /// so they ask unless Permission is Auto or the user allowed them for
+    /// this chat.
+    nonisolated static func browserStepNeedsApproval(permission: String?, allowedForChat: Bool) -> Bool {
+        if allowedForChat { return false }
+        return permission != "automatic"
+    }
+
+    /// Runs one browser-use tool, asking first where needed.
+    func runBrowserTool(name: String, argsJSON: Data) async -> (output: String, success: Bool) {
+        let permission = UserDefaults.standard.string(forKey: Self.preflightPermissionKey)
+        let allowedForChat = browserAllowedThreadIDs.contains(activeThreadID)
+        if Self.browserStepNeedsApproval(permission: permission, allowedForChat: allowedForChat) {
+            let pretty = (try? JSONSerialization.jsonObject(with: argsJSON))
+                .flatMap { try? JSONSerialization.data(withJSONObject: $0, options: [.prettyPrinted, .sortedKeys]) }
+                .flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let allowed = await requestToolApproval(ToolApprovalRequest(
+                kind: .browser,
+                title: name,
+                detail: pretty == "{\n\n}" || pretty == "{}" ? "" : pretty,
+                reasonKey: "chat.toolApproval.reason.browser"
+            ))
+            if !allowed {
+                return ("[the user skipped this browser step. Do not retry it; ask how to go on.]", false)
+            }
+        }
+        do {
+            return (try await MCPConfigBuilder.dispatch(name: name, argsJSON: argsJSON), true)
+        } catch {
+            return ("[tool error: \(error.localizedDescription). If Chrome is not connected, ask the user to open "
+                + "\(BrowserBridge.chromeSetupURL), tick remote debugging and click Allow.]", false)
+        }
+    }
+
     // MARK: - Prompt
 
     /// Adds working rules to the system prompt when the model can touch the
@@ -234,6 +274,20 @@ extension ChatService {
         lines.append("- If a tool says the user skipped a step, stop that approach and ask.")
         lines.append("- Several independent reads can go in one turn. When done, say in a few lines what you changed and how you checked it.")
         return lines.joined(separator: "\n")
+    }
+
+    /// Rules for browser steps, added when the browser is on.
+    nonisolated static func browserGuidance(browserToolCount: Int) -> String {
+        guard browserToolCount > 0 else { return "" }
+        return [
+            "",
+            "",
+            "## Browser",
+            "Browser tools act in the user's own Chrome, where they are signed in.",
+            "- Use them when the answer needs a real page: a signed-in site, a page that needs clicks, or something web search cannot read.",
+            "- Look at the page before acting on it. Never submit a form, buy, send a message or change a setting unless the user asked for exactly that.",
+            "- If a tool says Chrome is not connected, tell the user to use Browser → Set up Chrome in the chat toolbar."
+        ].joined(separator: "\n")
     }
 
     /// Same payload with extra system text.

@@ -3257,3 +3257,15 @@
 "chat.toolApproval.reason.askAlways" = "Permission is set to Always ask.";
 "chat.toolApproval.reason.other" = "This command can change things, so it waits for you.";
 "chat.toolApproval.reason.dangerous" = "This command can delete, push or reach outside the project.";
+"chat.preflight.browser" = "Browser";
+"chat.preflight.browser.on" = "On";
+"chat.preflight.browser.off" = "Off";
+"chat.preflight.browser.notInstalled" = "Not installed";
+"chat.preflight.browser.notInstalled.hint" = "Needs browser-use. Install it in Terminal, then check again.";
+"chat.preflight.browser.copyInstall" = "Copy install command";
+"chat.preflight.browser.checkAgain" = "Check again";
+"chat.preflight.browser.setupChrome" = "Set up Chrome…";
+"chat.preflight.browser.hint" = "Lets the chat open pages and click in your Chrome. First time: tick remote debugging in Chrome, then Allow.";
+"chat.toolApproval.browser.title" = "Use your browser?";
+"chat.toolApproval.allowForChat" = "Allow for this chat";
+"chat.toolApproval.reason.browser" = "This acts in your Chrome, where you are signed in.";

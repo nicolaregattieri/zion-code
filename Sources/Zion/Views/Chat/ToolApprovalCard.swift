@@ -8,6 +8,8 @@ struct ToolApprovalCard: View {
     let request: ToolApprovalRequest
     let onAllow: () -> Void
     let onSkip: () -> Void
+    /// Browser steps only: stop asking for the rest of this chat.
+    var onAllowForChat: (() -> Void)?
 
     private var isDangerous: Bool {
         request.reasonKey == "chat.toolApproval.reason.dangerous"
@@ -17,12 +19,28 @@ struct ToolApprovalCard: View {
         isDangerous ? DesignSystem.Colors.destructive : DesignSystem.Colors.warning
     }
 
+    private var iconName: String {
+        switch request.kind {
+        case .command: return "terminal"
+        case .edit: return "doc.badge.ellipsis"
+        case .browser: return "safari"
+        }
+    }
+
+    private var titleKey: String {
+        switch request.kind {
+        case .command: return "chat.toolApproval.command.title"
+        case .edit: return "chat.toolApproval.edit.title"
+        case .browser: return "chat.toolApproval.browser.title"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DesignSystem.Spacing.compact) {
             HStack(spacing: DesignSystem.Spacing.iconInlineGap) {
-                Image(systemName: request.kind == .command ? "terminal" : "doc.badge.ellipsis")
+                Image(systemName: iconName)
                     .foregroundStyle(tint)
-                Text(L10n(request.kind == .command ? "chat.toolApproval.command.title" : "chat.toolApproval.edit.title"))
+                Text(L10n(titleKey))
                     .font(DesignSystem.Typography.bodyBold)
                 Spacer(minLength: 0)
             }
@@ -30,7 +48,7 @@ struct ToolApprovalCard: View {
             Text(request.title)
                 .font(DesignSystem.Typography.monoBody)
                 .textSelection(.enabled)
-                .lineLimit(request.kind == .command ? 6 : 2)
+                .lineLimit(request.kind == .edit ? 2 : 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(DesignSystem.Spacing.compact)
                 .background(
@@ -57,6 +75,10 @@ struct ToolApprovalCard: View {
                     .buttonStyle(.borderedProminent)
                     .tint(tint)
                     .keyboardShortcut(.return, modifiers: [.command])
+                if request.kind == .browser, let onAllowForChat {
+                    Button(L10n("chat.toolApproval.allowForChat"), action: onAllowForChat)
+                        .buttonStyle(.bordered)
+                }
                 Button(L10n("chat.toolApproval.skip"), action: onSkip)
                     .buttonStyle(.bordered)
                     .keyboardShortcut(.escape, modifiers: [])

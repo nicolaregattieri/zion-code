@@ -63,6 +63,8 @@ final class ChatService {
     /// under "Always ask"). Drives the approval card above the composer.
     var pendingToolApproval: ToolApprovalRequest?
     @ObservationIgnored var toolApprovalContinuation: CheckedContinuation<Bool, Never>?
+    /// Chats where the user chose "Allow for this chat" on a browser step.
+    @ObservationIgnored var browserAllowedThreadIDs: Set<UUID> = []
     /// Phase 6 — auto-context hits pre-fetched for the message currently
     /// being composed. Cleared on send (consumed into the request) and
     /// repopulated on each composer-text settle by the auto-injector.

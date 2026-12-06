@@ -20,6 +20,7 @@ extension ChatService {
         await MCPClientPool.shared.warmFromDisk()
         let toolDescriptors = await self.toolDescriptorsForTurn()
         let toolNames = Set(toolDescriptors.map { $0.name })
+        let browserTools = await MCPClientPool.shared.toolNames(ofServer: BrowserBridge.serverID)
         await self.surfaceMCPWarmErrorsIfAny()
         await self.refreshMCPRoutingInstructions()
         let geminiTools = ToolSchemaTranslator.translate(toolDescriptors, for: .gemini)
@@ -83,7 +84,9 @@ extension ChatService {
                 for call in turn.toolCalls {
                     let result: String
                     let argsJSON = (try? JSONSerialization.data(withJSONObject: call.args)) ?? Data("{}".utf8)
-                    if WorkspaceTools.allNames.contains(call.name), toolNames.contains(call.name) {
+                    if browserTools.contains(call.name) {
+                        result = await self.runBrowserTool(name: call.name, argsJSON: argsJSON).output
+                    } else if WorkspaceTools.allNames.contains(call.name), toolNames.contains(call.name) {
                         result = await self.runWorkspaceTool(name: call.name, argsJSON: argsJSON).output
                     } else {
                         do {

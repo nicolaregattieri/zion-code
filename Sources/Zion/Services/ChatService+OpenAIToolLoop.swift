@@ -53,8 +53,12 @@ extension ChatService {
         var schemas: [String: [String: Any]] = [:]
         for descriptor in toolDescriptors { schemas[descriptor.name] = descriptor.inputSchema }
         let toolNames = Set(schemas.keys)
-        let turnPayload = Self.payloadAppendingSystem(payload, Self.workspaceGuidance(toolNames: toolNames))
-        let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames)
+        let browserToolCount = await MCPClientPool.shared.toolNames(ofServer: BrowserBridge.serverID).count
+        let turnPayload = Self.payloadAppendingSystem(
+            payload,
+            Self.workspaceGuidance(toolNames: toolNames) + Self.browserGuidance(browserToolCount: browserToolCount)
+        )
+        let maxRounds = toolNames.isDisjoint(with: WorkspaceTools.allNames) && browserToolCount == 0
             ? Self.openAIMaxToolLoopRounds
             : Self.workspaceMaxToolLoopRounds
         // Local models have small windows: older tool output is trimmed.
@@ -203,6 +207,7 @@ extension ChatService {
         callCounts: inout [String: Int]
     ) async -> [String] {
         let repo = self.activeRepoURL
+        let browserTools = await MCPClientPool.shared.toolNames(ofServer: BrowserBridge.serverID)
         var results = [String?](repeating: nil, count: calls.count)
         var jobs: [ToolCallJob] = []
 
@@ -224,10 +229,17 @@ extension ChatService {
                 continue
             }
             let argsJSON = (try? JSONSerialization.data(withJSONObject: call.args)) ?? Data("{}".utf8)
-            jobs.append(ToolCallJob(index: index, name: call.name, argsJSON: argsJSON, repo: repo))
+            jobs.append(ToolCallJob(
+                index: index,
+                name: call.name,
+                argsJSON: argsJSON,
+                repo: repo,
+                isBrowser: browserTools.contains(call.name)
+            ))
         }
 
-        let canRunTogether = jobs.count > 1 && !jobs.contains { Self.sequentialOnlyTools.contains($0.name) }
+        let canRunTogether = jobs.count > 1
+            && !jobs.contains { Self.sequentialOnlyTools.contains($0.name) || $0.needsMainActor }
         var outcomes: [ToolCallOutcome] = []
         if canRunTogether {
             outcomes = await withTaskGroup(of: ToolCallOutcome.self) { group in
@@ -240,8 +252,10 @@ extension ChatService {
             for job in jobs {
                 if Task.isCancelled { break }
                 if job.needsMainActor {
-                    // Edits and commands may ask the user first.
-                    let result = await self.runWorkspaceTool(name: job.name, argsJSON: job.argsJSON)
+                    // Edits, commands and browser steps may ask the user first.
+                    let result = job.isBrowser
+                        ? await self.runBrowserTool(name: job.name, argsJSON: job.argsJSON)
+                        : await self.runWorkspaceTool(name: job.name, argsJSON: job.argsJSON)
                     outcomes.append(ToolCallOutcome(index: job.index, output: result.output, success: result.success))
                 } else {
                     outcomes.append(await job.run())
@@ -384,11 +398,13 @@ private struct ToolCallJob: Sendable {
     let argsJSON: Data
     /// Project folder for workspace tools; nil when none is open.
     let repo: URL?
+    /// A step in the user's Chrome (browser-use MCP server).
+    let isBrowser: Bool
 
-    /// Edits and commands run on the chat's actor because they may show the
-    /// approval card. Reads and searches run anywhere.
+    /// Edits, commands and browser steps run on the chat's actor because they
+    /// may show the approval card. Reads and searches run anywhere.
     var needsMainActor: Bool {
-        WorkspaceTools.editNames.contains(name) || name == WorkspaceTools.bash
+        isBrowser || WorkspaceTools.editNames.contains(name) || name == WorkspaceTools.bash
     }
 
     func run() async -> ToolCallOutcome {

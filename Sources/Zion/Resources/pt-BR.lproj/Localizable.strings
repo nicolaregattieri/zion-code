@@ -3259,3 +3259,15 @@
 "chat.toolApproval.reason.askAlways" = "Permissão está em Pedir sempre.";
 "chat.toolApproval.reason.other" = "Este comando pode mudar coisas, então espera você.";
 "chat.toolApproval.reason.dangerous" = "Este comando pode apagar, dar push ou mexer fora do projeto.";
+"chat.preflight.browser" = "Navegador";
+"chat.preflight.browser.on" = "Ligado";
+"chat.preflight.browser.off" = "Desligado";
+"chat.preflight.browser.notInstalled" = "Não instalado";
+"chat.preflight.browser.notInstalled.hint" = "Precisa do browser-use. Instale no Terminal e clique em Verificar de novo.";
+"chat.preflight.browser.copyInstall" = "Copiar comando de instalação";
+"chat.preflight.browser.checkAgain" = "Verificar de novo";
+"chat.preflight.browser.setupChrome" = "Configurar o Chrome…";
+"chat.preflight.browser.hint" = "Deixa o chat abrir páginas e clicar no teu Chrome. Na primeira vez: marque a depuração remota no Chrome e clique em Permitir.";
+"chat.toolApproval.browser.title" = "Usar teu navegador?";
+"chat.toolApproval.allowForChat" = "Permitir neste chat";
+"chat.toolApproval.reason.browser" = "Isso age no teu Chrome, onde você está logado.";
