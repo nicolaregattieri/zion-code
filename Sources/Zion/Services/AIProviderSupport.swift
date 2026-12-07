@@ -252,6 +252,9 @@ enum SpeechEngineSupport {
             return isGeminiAvailable(loadKey: loadKey) ? .gemini : .apple
         case .apple:
             return .apple
+        case .local:
+            // Needs no key; if mlx-audio is missing the recording says how to install it.
+            return .local
         case nil:
             return .apple
         }

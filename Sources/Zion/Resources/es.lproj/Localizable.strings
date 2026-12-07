@@ -2074,6 +2074,16 @@
 "speech.engine.apple" = "Apple Speech (Gratis)";
 "speech.engine.gemini" = "Google Gemini (Gratis)";
 "speech.engine.whisper" = "OpenAI Whisper";
+"speech.engine.local" = "En este Mac (gratis, privado)";
+"speech.recovery.localNotInstalled" = "El dictado en este Mac necesita mlx-audio. Instálalo en Terminal con: %@";
+"speech.recovery.localFailed" = "El dictado en este Mac falló. La primera vez el modelo se descarga y puede tardar unos minutos. Inténtalo de nuevo o usa Apple Speech.";
+"dictation.local.preset.whisper.note" = "mejor en portugués";
+"dictation.local.preset.parakeet.note" = "más rápido, 25 idiomas europeos";
+"dictation.settings.title" = "Dictado";
+"dictation.settings.subtitle" = "El micrófono del chat y del terminal usan esta opción.";
+"dictation.settings.engine" = "Transcribir con";
+"dictation.settings.localModel" = "Modelo";
+"dictation.settings.local.hint" = "Funciona en este Mac con mlx-audio, el mismo servidor de la voz. El primer dictado descarga el modelo; después funciona sin conexión.";
 "speech.recovery.whisperMissingKey" = "OpenAI Whisper necesita una clave de API de OpenAI conectada.";
 "speech.recovery.whisperQuotaExceeded" = "Se excedió la cuota de OpenAI Whisper o el saldo no está disponible.";
 "speech.recovery.whisperTemporarilyUnavailable" = "OpenAI Whisper está temporalmente no disponible. Prueba Apple Speech o reintenta en un momento.";
@@ -2095,7 +2105,7 @@
 "speech.permission.alert.speechMessage" = "Zion necesita acceso al reconocimiento de voz. Actívalo en Configuración del Sistema > Privacidad y Seguridad > Reconocimiento de Voz.";
 "speech.recovery.alert.title" = "Error de Entrada de Voz";
 "speech.error.unavailable" = "El reconocimiento de voz no está disponible para el idioma seleccionado.";
-"settings.speech.engine.hint" = "Apple Speech es gratuito y en tiempo real. Google Gemini usa tu clave de Gemini (plan gratuito). Whisper requiere una clave de API de OpenAI.";
+"settings.speech.engine.hint" = "Apple Speech es gratuito y en tiempo real. En este Mac usa un modelo local, gratis y privado. Google Gemini usa tu clave de Gemini (plan gratuito). Whisper requiere una clave de API de OpenAI.";
 "settings.speech.engine.geminiUnavailable" = "Google Gemini no estará disponible hasta que se conecte una clave de API de Gemini en los ajustes de IA.";
 "settings.speech.engine.whisperUnavailable" = "OpenAI Whisper no estará disponible hasta que se conecte una clave de API de OpenAI en los ajustes de IA.";
 "settings.speech.engine.configureGemini" = "Configurar Clave de Gemini";

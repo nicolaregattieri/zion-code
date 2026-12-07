@@ -107,7 +107,7 @@ struct VoiceInputButton: View {
                         Text(engine.label).tag(engine)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .labelsHidden()
                 if !speechService.isGeminiAvailable && !speechService.isWhisperAvailable {
                     openAISettingsLink(label: L10n("settings.speech.engine.configureGemini"))
@@ -186,7 +186,7 @@ struct VoiceInputButton: View {
                     locale: speechService.selectedLocale,
                     targetSessionID: sessionID
                 )
-            case .whisper, .gemini:
+            case .whisper, .gemini, .local:
                 speechService.startRecording(targetSessionID: sessionID)
             }
 
@@ -200,7 +200,7 @@ struct VoiceInputButton: View {
                         locale: speechService.selectedLocale,
                         targetSessionID: sessionID
                     )
-                case .whisper, .gemini:
+                case .whisper, .gemini, .local:
                     speechService.startRecording(targetSessionID: sessionID)
                 }
             }
@@ -214,7 +214,7 @@ struct VoiceInputButton: View {
             switch speechService.selectedEngine {
             case .apple:
                 result = speechService.stopListening()
-            case .whisper, .gemini:
+            case .whisper, .gemini, .local:
                 result = await speechService.stopAndTranscribe()
             }
 

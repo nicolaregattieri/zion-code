@@ -2053,6 +2053,16 @@
 "speech.engine.apple" = "Apple Speech (Free)";
 "speech.engine.gemini" = "Google Gemini (Free)";
 "speech.engine.whisper" = "OpenAI Whisper";
+"speech.engine.local" = "On this Mac (free, private)";
+"speech.recovery.localNotInstalled" = "Dictation on this Mac needs mlx-audio. Install it in Terminal with: %@";
+"speech.recovery.localFailed" = "Dictation on this Mac failed. The first time, the model downloads and can take a few minutes. Try again or use Apple Speech.";
+"dictation.local.preset.whisper.note" = "best for Portuguese";
+"dictation.local.preset.parakeet.note" = "faster, 25 European languages";
+"dictation.settings.title" = "Dictation";
+"dictation.settings.subtitle" = "The mic in the chat and in the terminal use this choice.";
+"dictation.settings.engine" = "Transcribe with";
+"dictation.settings.localModel" = "Model";
+"dictation.settings.local.hint" = "Runs on this Mac with mlx-audio, the same server as the voice. The first dictation downloads the model; after that it works offline.";
 "speech.recovery.whisperMissingKey" = "OpenAI Whisper needs a connected OpenAI API key.";
 "speech.recovery.whisperQuotaExceeded" = "OpenAI Whisper quota was exceeded or the balance is unavailable.";
 "speech.recovery.whisperTemporarilyUnavailable" = "OpenAI Whisper is temporarily unavailable. Try Apple Speech or retry in a moment.";
@@ -2074,7 +2084,7 @@
 "speech.permission.alert.speechMessage" = "Zion needs speech recognition access. Enable it in System Settings > Privacy & Security > Speech Recognition.";
 "speech.recovery.alert.title" = "Voice Input Error";
 "speech.error.unavailable" = "Speech recognition is not available for the selected language.";
-"settings.speech.engine.hint" = "Apple Speech is free and real-time. Google Gemini uses your Gemini key (free tier). Whisper requires an OpenAI API key.";
+"settings.speech.engine.hint" = "Apple Speech is free and real-time. On this Mac runs a local model, free and private. Google Gemini uses your Gemini key (free tier). Whisper requires an OpenAI API key.";
 "settings.speech.engine.geminiUnavailable" = "Google Gemini is unavailable until a Gemini API key is connected in AI settings.";
 "settings.speech.engine.whisperUnavailable" = "OpenAI Whisper is unavailable until an OpenAI API key is connected in AI settings.";
 "settings.speech.engine.configureGemini" = "Configure Gemini Key";

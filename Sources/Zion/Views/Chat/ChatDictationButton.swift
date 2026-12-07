@@ -27,6 +27,9 @@ struct ChatDictationButton: View {
     @State private var permissionDenial: SpeechRecognitionService.PermissionDenial?
     @State private var isPopoverPresented = false
     @State private var isHovered = false
+    /// Shown when a recording came back empty because the engine failed,
+    /// e.g. mlx-audio isn't installed for dictation on this Mac.
+    @State private var showRecoveryAlert = false
 
     @AppStorage(DictationPolishService.settingsKey) private var polishEnabled: Bool = true
     /// Gate the ⌥⌘X shortcut on Zion Talks being the visible section. Code
@@ -138,6 +141,19 @@ struct ChatDictationButton: View {
                  ? L10n("speech.permission.alert.micMessage")
                  : L10n("speech.permission.alert.speechMessage"))
         }
+        .alert(L10n("speech.recovery.alert.title"), isPresented: $showRecoveryAlert) {
+            Button(L10n("speech.recovery.useAppleSpeech")) {
+                speechService.selectedEngine = .apple
+                speechService.clearRecoveryIssue()
+            }
+            Button(L10n("Cancelar"), role: .cancel) {
+                speechService.clearRecoveryIssue()
+            }
+        } message: {
+            if let issue = speechService.recoveryIssue {
+                Text(issue.message)
+            }
+        }
     }
 
     // MARK: - Popover (long-press settings)
@@ -156,7 +172,7 @@ struct ChatDictationButton: View {
                         Text(engine.label).tag(engine)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .labelsHidden()
             }
 
@@ -246,7 +262,7 @@ struct ChatDictationButton: View {
                     locale: speechService.selectedLocale,
                     targetSessionID: nil
                 )
-            case .whisper, .gemini:
+            case .whisper, .gemini, .local:
                 speechService.startRecording(targetSessionID: nil)
             }
         }
@@ -265,11 +281,14 @@ struct ChatDictationButton: View {
             switch speechService.selectedEngine {
             case .apple:
                 result = speechService.stopListening()
-            case .whisper, .gemini:
+            case .whisper, .gemini, .local:
                 result = await speechService.stopAndTranscribe()
             }
             let raw = result.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !raw.isEmpty else { return }
+            guard !raw.isEmpty else {
+                if speechService.recoveryIssue != nil { showRecoveryAlert = true }
+                return
+            }
 
             // Polish disabled for this release — current providers (Qwen-Coder
             // local, claudeCLI) either translate / hallucinate / take too long
