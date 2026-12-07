@@ -179,6 +179,7 @@ extension ChatService {
                 schemas: schemas,
                 assistantID: assistantID,
                 maxResultChars: maxToolResultChars,
+                hidesLocalOnly: hidesLocalOnly,
                 callCounts: &callCounts
             )
             for (call, result) in zip(toolCalls, results) {
@@ -207,6 +208,7 @@ extension ChatService {
         schemas: [String: [String: Any]],
         assistantID: UUID,
         maxResultChars: Int?,
+        hidesLocalOnly: Bool,
         callCounts: inout [String: Int]
     ) async -> [String] {
         let repo = self.activeRepoURL
