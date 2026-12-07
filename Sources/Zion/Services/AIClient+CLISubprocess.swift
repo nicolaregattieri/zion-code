@@ -328,6 +328,12 @@ extension AIClient {
         ]
         // Spend cap per turn, set in Settings → AI (default $5, or no cap).
         args += AutoRoutingSettings.cliBudgetArguments(budget: AutoRoutingSettings.cliBudgetUSD())
+        // "Só local" folders: Claude Code's file tools may not open them.
+        if let denySettings = LocalOnlyFolders.claudeDenySettings(
+            repo: cwd, folders: LocalOnlyFolders.paths(in: cwd)
+        ) {
+            args.append(contentsOf: ["--settings", denySettings])
+        }
         // Resume a prior server-side session if we captured one on the previous
         // turn. Skips re-sending the entire conversation context.
         if let sid = resumeSessionID, !sid.isEmpty {

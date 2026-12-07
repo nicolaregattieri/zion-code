@@ -3386,3 +3386,13 @@
 "chat.route.short.claudeCLI" = "Claude";
 "auto.provider.codexCLI" = "Codex";
 "chat.route.short.codexCLI" = "Codex";
+
+/* Só local folders */
+"localOnly.tree.help" = "Local only: files here never go to cloud models";
+"localOnly.menu.mark" = "Mark as local only";
+"localOnly.menu.unmark" = "Remove local only";
+"localOnly.thisChat" = "this chat";
+"chat.localOnly.needsLocal" = "`%@` is a local-only folder, so only the local model can answer. Set up or start the local model in Settings → AI.";
+"chat.localOnly.blocked" = "`%@` is a local-only folder, so it can't go to %@. Switch the chat to Local or Auto.";
+"chat.localOnly.codex" = "This project has local-only folders and Codex can't be kept out of them. Pick Claude, Local or Auto.";
+"chat.route.reason.localOnly" = "Touches a local-only folder, so it stayed on this Mac";

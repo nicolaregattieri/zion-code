@@ -171,6 +171,8 @@ struct ChatRouteInfo: Codable, Equatable, Sendable {
         case tools
         /// Has an image attached.
         case image
+        /// Touches a folder marked "Só local", so only the local model answers.
+        case localOnly
         /// The Mac is offline.
         case offline
         /// The first pick failed and Auto moved on.

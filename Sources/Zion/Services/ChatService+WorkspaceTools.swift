@@ -142,9 +142,19 @@ extension ChatService {
 
     /// Runs one workspace tool, asking the user first where the chips say so.
     /// Never throws: errors come back as text the model can act on.
-    func runWorkspaceTool(name: String, args: [String: Any]) async -> (output: String, success: Bool) {
+    /// - Parameter hidesLocalOnly: true for cloud models, which may not
+    ///   read or change folders marked "Só local". The local model passes false.
+    func runWorkspaceTool(
+        name: String,
+        args: [String: Any],
+        hidesLocalOnly: Bool = true
+    ) async -> (output: String, success: Bool) {
         guard let repo = activeRepoURL else {
             return ("[tool error: no project folder is open in Zion]", false)
+        }
+        let hidden = hidesLocalOnly ? LocalOnlyFolders.paths(in: repo) : []
+        if let refusal = LocalOnlyFolders.refusal(toolName: name, args: args, repo: repo, hidden: hidden) {
+            return (refusal, false)
         }
         let defaults = UserDefaults.standard
         let permission = defaults.string(forKey: Self.preflightPermissionKey)
@@ -153,10 +163,12 @@ extension ChatService {
             case WorkspaceTools.readFile:
                 return (try WorkspaceTools.readFile(args: args, repo: repo), true)
             case WorkspaceTools.glob:
-                return (try WorkspaceTools.glob(args: args, repo: repo), true)
+                let output = try WorkspaceTools.glob(args: args, repo: repo)
+                return (LocalOnlyFolders.filterOutput(output, hidden: hidden), true)
             case WorkspaceTools.grep:
                 let argsJSON = (try? JSONSerialization.data(withJSONObject: args)) ?? Data("{}".utf8)
-                return (try await WorkspaceTools.grep(argsJSON: argsJSON, repo: repo), true)
+                let output = try await WorkspaceTools.grep(argsJSON: argsJSON, repo: repo)
+                return (LocalOnlyFolders.filterOutput(output, hidden: hidden), true)
 
             case WorkspaceTools.editFile, WorkspaceTools.writeFile:
                 let plan = try WorkspaceTools.planEdit(name: name, args: args, repo: repo)
@@ -210,9 +222,13 @@ extension ChatService {
     }
 
     /// Sendable entry point for loops that carry arguments as JSON.
-    func runWorkspaceTool(name: String, argsJSON: Data) async -> (output: String, success: Bool) {
+    func runWorkspaceTool(
+        name: String,
+        argsJSON: Data,
+        hidesLocalOnly: Bool = true
+    ) async -> (output: String, success: Bool) {
         let args = (try? JSONSerialization.jsonObject(with: argsJSON) as? [String: Any]) ?? [:]
-        return await runWorkspaceTool(name: name, args: args)
+        return await runWorkspaceTool(name: name, args: args, hidesLocalOnly: hidesLocalOnly)
     }
 
     // MARK: - Browser

@@ -43,7 +43,8 @@ extension ChatService {
         assistantID: UUID,
         timeout: TimeInterval = 60,
         parseTextToolCalls: Bool = false,
-        maxToolResultChars: Int? = nil
+        maxToolResultChars: Int? = nil,
+        hidesLocalOnly: Bool = true
     ) async throws {
         await MCPClientPool.shared.warmFromDisk()
         let toolDescriptors = await self.toolDescriptorsForTurn()
@@ -236,7 +237,8 @@ extension ChatService {
                 name: call.name,
                 argsJSON: argsJSON,
                 repo: repo,
-                isBrowser: browserTools.contains(call.name)
+                isBrowser: browserTools.contains(call.name),
+                hidden: hidesLocalOnly ? repo.map { LocalOnlyFolders.paths(in: $0) } ?? [] : []
             ))
         }
 
@@ -257,7 +259,9 @@ extension ChatService {
                     // Edits, commands and browser steps may ask the user first.
                     let result = job.isBrowser
                         ? await self.runBrowserTool(name: job.name, argsJSON: job.argsJSON)
-                        : await self.runWorkspaceTool(name: job.name, argsJSON: job.argsJSON)
+                        : await self.runWorkspaceTool(
+                            name: job.name, argsJSON: job.argsJSON, hidesLocalOnly: hidesLocalOnly
+                        )
                     outcomes.append(ToolCallOutcome(index: job.index, output: result.output, success: result.success))
                 } else {
                     outcomes.append(await job.run())
@@ -372,7 +376,8 @@ extension ChatService {
             assistantID: assistantID,
             timeout: TimeInterval(config.requestTimeoutSeconds),
             parseTextToolCalls: true,
-            maxToolResultChars: Self.localToolResultMaxChars
+            maxToolResultChars: Self.localToolResultMaxChars,
+            hidesLocalOnly: false
         )
     }
 
@@ -405,6 +410,8 @@ private struct ToolCallJob: Sendable {
     let repo: URL?
     /// A step in the user's Chrome (browser-use MCP server).
     let isBrowser: Bool
+    /// "Só local" folders this model may not see (empty for the local model).
+    let hidden: [String]
 
     /// Edits, commands and browser steps run on the chat's actor because they
     /// may show the approval card. Reads and searches run anywhere.
@@ -419,13 +426,18 @@ private struct ToolCallJob: Sendable {
                     return ToolCallOutcome(index: index, output: "[tool error: no project folder is open in Zion]", success: false)
                 }
                 let args = (try? JSONSerialization.jsonObject(with: argsJSON) as? [String: Any]) ?? [:]
+                if let refusal = LocalOnlyFolders.refusal(toolName: name, args: args, repo: repo, hidden: hidden) {
+                    return ToolCallOutcome(index: index, output: refusal, success: false)
+                }
                 let output: String
                 switch name {
                 case WorkspaceTools.readFile: output = try WorkspaceTools.readFile(args: args, repo: repo)
                 case WorkspaceTools.glob: output = try WorkspaceTools.glob(args: args, repo: repo)
                 default: output = try await WorkspaceTools.grep(args: args, repo: repo)
                 }
-                return ToolCallOutcome(index: index, output: output, success: true)
+                return ToolCallOutcome(
+                    index: index, output: LocalOnlyFolders.filterOutput(output, hidden: hidden), success: true
+                )
             }
             let output = try await MCPConfigBuilder.dispatch(name: name, argsJSON: argsJSON)
             return ToolCallOutcome(index: index, output: output, success: true)

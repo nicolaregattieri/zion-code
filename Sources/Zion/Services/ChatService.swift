@@ -712,6 +712,16 @@ final class ChatService {
         }
         let expandedText: String = parts.joined(separator: "\n\n")
 
+        // "Só local" folders: when this turn (or an earlier one in the thread)
+        // touches one, only the local model may answer.
+        let localOnlyFolders = LocalOnlyFolders.paths(in: repoURL)
+        let threadMessages = threads.first(where: { $0.id == threadID })?.messages ?? []
+        let threadWasLocalOnly = !localOnlyFolders.isEmpty
+            && threadMessages.contains(where: { $0.route?.reason == .localOnly })
+        let localOnlyHit: String? = LocalOnlyFolders.mentionedFolder(
+            in: expandedText, folders: localOnlyFolders, repo: repoURL
+        ) ?? (threadWasLocalOnly ? L10n("localOnly.thisChat") : nil)
+
         // CLI resume already retains prior conversation context server-side. Keep a
         // compact current-turn payload available so resumed sessions do not resend
         // the entire Zion-rendered history and duplicate token usage.
@@ -884,8 +894,17 @@ final class ChatService {
                    let local = await self.orchestrator.localIfEligible() {
                     tentative = local
                 }
+                if localOnlyHit != nil {
+                    // Client data stays on this Mac: local or nothing.
+                    tentative = await self.orchestrator.localIfEligible() ?? .none
+                } else if tentative == .codexCLI, !localOnlyFolders.isEmpty {
+                    // Codex can't be kept out of single folders, so Auto skips it.
+                    tentative = await self.orchestrator.nextFallback(from: .codexCLI, lane: chosenLane) ?? .none
+                }
                 resolved = tentative
-                if OfflineFlag.isOffline, resolved == .local {
+                if localOnlyHit != nil, resolved == .local {
+                    routeReason = .localOnly
+                } else if OfflineFlag.isOffline, resolved == .local {
                     routeReason = .offline
                 } else if hasImageAttachment {
                     routeReason = .image
@@ -907,6 +926,19 @@ final class ChatService {
             }
             // P14: publish for AutoResolvedChip so the composer can show "Auto → <name>".
             self.resolvedProvider = resolved
+
+            // "Só local" guard: never send a marked folder to the cloud.
+            if let folder = localOnlyHit, resolved != .local {
+                let message = provider == .auto || resolved == .none
+                    ? L10n("chat.localOnly.needsLocal", folder)
+                    : L10n("chat.localOnly.blocked", folder, resolved.autoShortName)
+                self.setAssistantContent(id: assistantID, content: message)
+                return
+            }
+            if resolved == .codexCLI, !localOnlyFolders.isEmpty {
+                self.setAssistantContent(id: assistantID, content: L10n("chat.localOnly.codex"))
+                return
+            }
 
             // The composer loads the key stored for the *selected* provider. In
             // Auto that is `.auto`, which never has a key, so API providers got
@@ -1631,8 +1663,17 @@ final class ChatService {
 
             // Attempt fallback if within hop limit
             let fallbackLane = self.resolvedLane ?? .general
-            if hopCount < Self.maxHopsPerTurn,
-               let nextProvider = await orchestrator.nextFallback(from: provider, lane: fallbackLane) {
+            // A "Só local" turn never falls back to the cloud, and Codex is
+            // skipped while the project has local-only folders.
+            let turnIsLocalOnly = self.turnRoutes[assistantID]?.reason == .localOnly
+            var fallbackCandidate: AIProvider?
+            if hopCount < Self.maxHopsPerTurn, !turnIsLocalOnly {
+                fallbackCandidate = await orchestrator.nextFallback(from: provider, lane: fallbackLane)
+                if fallbackCandidate == .codexCLI, !LocalOnlyFolders.paths(in: repoURL).isEmpty {
+                    fallbackCandidate = await orchestrator.nextFallback(from: .codexCLI, lane: fallbackLane)
+                }
+            }
+            if let nextProvider = fallbackCandidate {
                 let reason = retryAfter != nil
                     ? String(format: L10n("ai.error.rateLimited.delay"), Int(retryAfter!))
                     : L10n("ai.error.rateLimited")

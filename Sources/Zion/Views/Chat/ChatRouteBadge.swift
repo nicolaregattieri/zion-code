@@ -7,7 +7,7 @@ struct ChatRouteBadge: View {
 
     var body: some View {
         HStack(spacing: DesignSystem.Spacing.iconInlineGap) {
-            Image(systemName: route.aiProvider?.icon ?? "sparkles")
+            Image(systemName: route.reason == .localOnly ? "lock.fill" : (route.aiProvider?.icon ?? "sparkles"))
             Text(Self.title(for: route))
         }
         .font(DesignSystem.Typography.metaSemibold)
