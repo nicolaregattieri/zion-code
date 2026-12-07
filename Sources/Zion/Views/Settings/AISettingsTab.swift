@@ -11,7 +11,6 @@ struct AISettingsTab: View {
     // (ProviderOrchestrator + ZionHarness) using the same default = true so
     // a brand-new install behaves the same whether the user visits this tab
     // or not.
-    @AppStorage("chat.routing.subscriptionFailover") private var subscriptionFailover: Bool = true
     // `chat.allowEdits` and `chat.globalSystemPrompt` were previously surfaced
     // here. They live in `ZionTalksSettingsTab` now — both are chat-scoped
     // (the keys use the `chat.` namespace) and surfacing them next to
@@ -143,13 +142,7 @@ struct AISettingsTab: View {
                 await refreshCLIStatus()
             }
 
-            Section(L10n("settings.ai.routing.title")) {
-                Toggle(L10n("settings.ai.safety.subscriptionFailover"),
-                       isOn: $subscriptionFailover)
-                Text(L10n("settings.ai.safety.subscriptionFailover.hint"))
-                    .font(DesignSystem.Typography.label)
-                    .foregroundStyle(.secondary)
-            }
+            AutoRoutingSettingsSection(refreshToken: connectionRefreshID)
 
             ProjectGuidanceSettingsSection()
 

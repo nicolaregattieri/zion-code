@@ -161,7 +161,7 @@ actor ChatStorage {
         let db = try connection(for: repoID)
         let sql = """
             SELECT m.id, m.role, m.content, m.created_at, m.is_streaming, m.plan_json,
-                   m.edit_blocks_json, m.provider_used, m.attachments_json
+                   m.edit_blocks_json, m.provider_used, m.attachments_json, m.route_json
             FROM messages m
             JOIN threads t ON t.id = m.thread_id
             WHERE m.thread_id = ? AND t.repo_id = ?
@@ -209,10 +209,18 @@ actor ChatStorage {
                 }) ?? []
                 : []
 
+            let route: ChatRouteInfo? = sqlite3_column_type(stmt, 9) != SQLITE_NULL
+                ? sqlite3_column_text(stmt, 9).flatMap { ptr -> ChatRouteInfo? in
+                    let jsonStr = String(cString: ptr)
+                    guard let data = jsonStr.data(using: .utf8) else { return nil }
+                    return try? JSONDecoder().decode(ChatRouteInfo.self, from: data)
+                }
+                : nil
+
             guard let id = UUID(uuidString: idStr) else { continue }
             let role: ChatRole = roleStr == "assistant" ? .assistant : .user
 
-            messages.append(ChatMessage(
+            var message = ChatMessage(
                 id: id,
                 role: role,
                 content: content,
@@ -222,7 +230,9 @@ actor ChatStorage {
                 editBlocks: editBlocks,
                 providerUsed: providerUsed,
                 attachments: attachments
-            ))
+            )
+            message.route = route
+            messages.append(message)
         }
         return messages
     }
@@ -231,8 +241,8 @@ actor ChatStorage {
         let db = try connection(for: repoID)
         let sql = """
             INSERT INTO messages (id, thread_id, role, content, created_at, is_streaming,
-                                  plan_json, edit_blocks_json, provider_used, attachments_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                                  plan_json, edit_blocks_json, provider_used, attachments_json, route_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else {
@@ -275,6 +285,7 @@ actor ChatStorage {
         } else {
             sqlite3_bind_null(stmt, 10)
         }
+        bindRoute(message.route, stmt: stmt, index: 11)
 
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw sqliteError(db)
@@ -291,11 +302,21 @@ actor ChatStorage {
         }
     }
 
+    private func bindRoute(_ route: ChatRouteInfo?, stmt: OpaquePointer?, index: Int32) {
+        if let route,
+           let data = try? JSONEncoder().encode(route),
+           let jsonStr = String(data: data, encoding: .utf8) {
+            sqlite3_bind_text(stmt, index, jsonStr, -1, sqliteTransient)
+        } else {
+            sqlite3_bind_null(stmt, index)
+        }
+    }
+
     func updateMessage(_ message: ChatMessage, repoID: String) async throws {
         let db = try connection(for: repoID)
         let sql = """
             UPDATE messages SET content = ?, is_streaming = ?, plan_json = ?,
-                                edit_blocks_json = ?, provider_used = ?
+                                edit_blocks_json = ?, provider_used = ?, route_json = ?
             WHERE id = ?;
             """
         var stmt: OpaquePointer?
@@ -326,7 +347,8 @@ actor ChatStorage {
         } else {
             sqlite3_bind_null(stmt, 5)
         }
-        sqlite3_bind_text(stmt, 6, idStr, -1, sqliteTransient)
+        bindRoute(message.route, stmt: stmt, index: 6)
+        sqlite3_bind_text(stmt, 7, idStr, -1, sqliteTransient)
 
         guard sqlite3_step(stmt) == SQLITE_DONE else {
             throw sqliteError(db)
@@ -534,6 +556,9 @@ actor ChatStorage {
 
         // v6 migration: attachments JSON (images, PDFs, etc.) on messages.
         try? exec(db: db, sql: "ALTER TABLE messages ADD COLUMN attachments_json TEXT NULL;")
+
+        // v7 migration: which model answered and why (Auto badge).
+        try? exec(db: db, sql: "ALTER TABLE messages ADD COLUMN route_json TEXT NULL;")
 
         // v4 migration: AI edit log table.
         try? exec(db: db, sql: """

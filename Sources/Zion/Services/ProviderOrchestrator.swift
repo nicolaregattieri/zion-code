@@ -43,6 +43,12 @@ actor ProviderOrchestrator {
     private let health: ProviderHealth
     private let budget: CostBudget
     private let connectivityCheck: @Sendable (AIProvider) -> Bool
+    private let allowPaidAPI: @Sendable () -> Bool
+
+    /// Paid API provider that Auto skipped in the last resolve because a
+    /// free option (subscription CLI or local model) is set up and the user
+    /// has not allowed paid fallback. Lets the chat say what to switch on.
+    private(set) var lastBlockedPaidProvider: AIProvider?
 
     /// Optional reference to the agent runtime for sticky-lock enforcement.
     /// Set via `attachAgentRuntime(_:)` at app boot. Nil = lock disabled.
@@ -59,13 +65,17 @@ actor ProviderOrchestrator {
         health: ProviderHealth = ProviderHealth(),
         budget: CostBudget = CostBudget(),
         connectivityCheck: @escaping @Sendable (AIProvider) -> Bool = {
-            AIProviderSupport.isConnected(provider: $0)
+            AutoRoutingSettings.autoConnectivity($0)
+        },
+        allowPaidAPI: @escaping @Sendable () -> Bool = {
+            AutoRoutingSettings.allowsPaidAPI()
         }
     ) {
         self.policy = policy
         self.health = health
         self.budget = budget
         self.connectivityCheck = connectivityCheck
+        self.allowPaidAPI = allowPaidAPI
         self.agentRuntime = nil
     }
 
@@ -134,6 +144,7 @@ actor ProviderOrchestrator {
             return requested
         }
 
+        lastBlockedPaidProvider = nil
         await DiagnosticLogger.shared.log(.info,
             "orchestrator.resolve lane=\(lane.rawValue) requested=\(requested.rawValue) requiresVision=\(requiresVision)",
             source: "orchestrator")
@@ -176,6 +187,7 @@ actor ProviderOrchestrator {
         lane: AITaskLane,
         costCaps: [AIProvider: Double] = [:]
     ) async -> AIProvider? {
+        lastBlockedPaidProvider = nil
         let chain = policy.chain(for: lane)
         guard let currentIndex = chain.firstIndex(of: current) else {
             // current not in chain — search from the start
@@ -215,6 +227,14 @@ actor ProviderOrchestrator {
         await firstEligible(in: [.local], costCaps: [:])
     }
 
+    /// True when a free option is set up: a subscription CLI (if Auto may use
+    /// it) or the local model. Only then does the paid-API guard apply, so
+    /// someone who only has API keys still gets answers.
+    private func hasFreeOption(allowsSubscription: Bool) -> Bool {
+        let free: [AIProvider] = allowsSubscription ? [.claudeCLI, .codexCLI, .local] : [.local]
+        return free.contains { connectivityCheck($0) }
+    }
+
     private func firstEligible(
         in candidates: [AIProvider],
         costCaps: [AIProvider: Double]
@@ -231,7 +251,19 @@ actor ProviderOrchestrator {
         let allowsSubscriptionFailover = (
             UserDefaults.standard.object(forKey: Self.subscriptionFailoverKey) as? Bool
         ) ?? true
+        let blockPaid = !allowPaidAPI()
+            && candidates.contains(where: \.isPaidAPI)
+            && hasFreeOption(allowsSubscription: allowsSubscriptionFailover)
         for provider in candidates {
+            if blockPaid && provider.isPaidAPI {
+                if connectivityCheck(provider), lastBlockedPaidProvider == nil {
+                    lastBlockedPaidProvider = provider
+                }
+                await DiagnosticLogger.shared.log(.info,
+                    "skip \(provider.rawValue): paid API off while a free option exists",
+                    source: "orchestrator")
+                continue
+            }
             if isSubscriptionCLI(provider) && !allowsSubscriptionFailover {
                 await DiagnosticLogger.shared.log(.info,
                     "skip \(provider.rawValue): subscription failover disabled",

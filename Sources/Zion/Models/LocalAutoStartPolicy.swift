@@ -14,7 +14,7 @@ enum LocalAutoStartPolicy: String, Codable, Equatable, CaseIterable {
     /// User opted out — Smart Auto will never start the local server.
     case never
 
-    private static let defaultsKey = "chat.local.autoStartPolicy"
+    static let defaultsKey = "chat.local.autoStartPolicy"
 
     static func current() -> LocalAutoStartPolicy {
         guard let raw = UserDefaults.standard.string(forKey: defaultsKey),

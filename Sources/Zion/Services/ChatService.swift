@@ -176,6 +176,9 @@ final class ChatService {
 
     /// Recent provider-switch events for this session (last entry shown as banner).
     var recentSwitches: [ProviderSwitchEvent] = []
+    /// Route picked for each assistant message still being answered: which
+    /// model and why. Copied onto the message for the badge under it.
+    @ObservationIgnored private var turnRoutes: [UUID: ChatRouteInfo] = [:]
 
     /// Pending debounce tasks keyed by message UUID
     @ObservationIgnored private var persistDebounce: [UUID: Task<Void, Never>] = [:]
@@ -834,6 +837,7 @@ final class ChatService {
             // providers bypass classification entirely.
             let resolved: AIProvider
             let smartModelOverride: String?
+            var routeReason: ChatRouteInfo.Reason = .chosen
             if provider == .auto {
                 // Single-pass Smart Auto: classify text → tier → lane → resolve.
                 // Tier table maps (resolved provider, tier) → model independently
@@ -881,6 +885,17 @@ final class ChatService {
                     tentative = local
                 }
                 resolved = tentative
+                if OfflineFlag.isOffline, resolved == .local {
+                    routeReason = .offline
+                } else if hasImageAttachment {
+                    routeReason = .image
+                } else if toolLane != nil {
+                    routeReason = .tools
+                } else if intentLane != nil {
+                    routeReason = .git
+                } else {
+                    routeReason = ChatRouteInfo.reason(for: tier)
+                }
                 smartModelOverride = SmartAutoTierTable.default.modelID(provider: resolved, tier: tier)
                 self.resolvedLane = chosenLane
                 self.resolvedTier = tier
@@ -903,6 +918,10 @@ final class ChatService {
             // Auto's tier-derived model. Nil falls back to provider catalog default.
             let effectiveModel: String? = modelOverride ?? smartModelOverride
             self.resolvedModelID = effectiveModel
+            if self.turnRoutes.count > 64 { self.turnRoutes.removeAll() }
+            self.turnRoutes[assistantID] = ChatRouteInfo(
+                provider: resolved.rawValue, model: effectiveModel, reason: routeReason
+            )
 
             let isResumedCLI: Bool = {
                 switch resolved {
@@ -1008,6 +1027,7 @@ final class ChatService {
                     let cleaned = ChatService.stripPlanXML(from: result.finalText)
                     self.setAssistantContent(id: assistantID, content: cleaned)
                     self.setProviderUsed(id: assistantID, provider: resolved)
+                    self.applyRoute(id: assistantID, provider: resolved, model: effectiveModel)
                     if result.cumulativeCostUSD > 0 {
                         self.addTurnCost(result.cumulativeCostUSD, threadID: threadID)
                     }
@@ -1499,6 +1519,7 @@ final class ChatService {
         hopCount: Int
     ) async {
         let startingTotals = meteredTotals(for: threadID)
+        applyRoute(id: assistantID, provider: provider, model: modelOverride)
         do {
             try await dispatchStreamThrowing(
                 payload: payload,
@@ -1567,10 +1588,27 @@ final class ChatService {
                     await orchestrator.markRateLimited(provider, retryAfter: 86_400)
                 }
             default:
-                // Non-retryable error — surface it
+                // Non-retryable error — surface it. When Auto found nothing
+                // because the paid API is off, say which switch to flip.
+                let isNoProvider: Bool = {
+                    if case .noProvider = error { return true }
+                    return false
+                }()
+                let paidBlocked: AIProvider?
+                if isNoProvider && originalRequestedProvider == .auto {
+                    paidBlocked = await orchestrator.lastBlockedPaidProvider
+                } else {
+                    paidBlocked = nil
+                }
                 await MainActor.run {
                     let description = error.localizedDescription
-                    self.setAssistantContent(id: assistantID, content: description.isEmpty ? L10n("chat.error.generic") : description)
+                    let message: String
+                    if let paidBlocked {
+                        message = L10n("chat.routing.paidBlocked", paidBlocked.autoShortName)
+                    } else {
+                        message = description.isEmpty ? L10n("chat.error.generic") : description
+                    }
+                    self.setAssistantContent(id: assistantID, content: message)
                 }
                 return
             }
@@ -1602,6 +1640,15 @@ final class ChatService {
                     from: provider,
                     to: nextProvider,
                     reason: reason
+                )
+                let fallbackModel = self.resolvedTier.flatMap {
+                    SmartAutoTierTable.default.modelID(provider: nextProvider, tier: $0)
+                }
+                self.turnRoutes[assistantID] = ChatRouteInfo(
+                    provider: nextProvider.rawValue,
+                    model: fallbackModel,
+                    reason: .fallback,
+                    switchedFrom: provider.rawValue
                 )
                 await MainActor.run {
                     self.recentSwitches.append(switchEvent)
@@ -1638,9 +1685,14 @@ final class ChatService {
                     hopCount: hopCount + 1
                 )
             } else {
-                // All providers exhausted — surface error
+                // All providers exhausted — surface error. If a paid key was
+                // held back, tell the user which switch would let Auto use it.
+                let paidBlocked = await orchestrator.lastBlockedPaidProvider
                 await MainActor.run {
-                    self.setAssistantContent(id: assistantID, content: L10n("chat.routing.allProvidersExhausted"))
+                    let message = paidBlocked.map {
+                        L10n("chat.routing.paidBlocked", $0.autoShortName)
+                    } ?? L10n("chat.routing.allProvidersExhausted")
+                    self.setAssistantContent(id: assistantID, content: message)
                 }
             }
         } catch {
@@ -1965,6 +2017,28 @@ final class ChatService {
                 for idx in self.pendingToolEvents.indices where self.pendingToolEvents[idx].status == .running {
                     self.pendingToolEvents[idx].status = .failed
                 }
+            }
+        }
+    }
+
+    /// Puts the route (model and reason) on the assistant message. Uses the
+    /// route picked for this turn when it matches the provider answering;
+    /// otherwise the provider was chosen by hand.
+    private func applyRoute(id: UUID, provider: AIProvider, model: String?) {
+        guard provider != .none, provider != .auto else { return }
+        var route = turnRoutes[id] ?? ChatRouteInfo(provider: provider.rawValue, model: model, reason: .chosen)
+        if route.provider != provider.rawValue {
+            route = ChatRouteInfo(provider: provider.rawValue, model: model, reason: .chosen)
+        }
+        if (route.model ?? "").isEmpty {
+            route.model = (model ?? "").isEmpty
+                ? (provider == .local ? AIClient.loadLocalConfig()?.modelName : nil)
+                : model
+        }
+        for tIdx in threads.indices {
+            if let mIdx = threads[tIdx].messages.firstIndex(where: { $0.id == id }) {
+                threads[tIdx].messages[mIdx].route = route
+                return
             }
         }
     }

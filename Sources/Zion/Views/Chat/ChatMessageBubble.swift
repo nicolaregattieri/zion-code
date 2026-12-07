@@ -87,6 +87,9 @@ struct ChatMessageBubble: View {
                     HStack(spacing: DesignSystem.Spacing.standard) {
                         MessageCopyButton(content: message.content)
                         MessageSpeakButton(content: message.content, id: message.id)
+                        if let route = message.route {
+                            ChatRouteBadge(route: route)
+                        }
                     }
                 }
             }
