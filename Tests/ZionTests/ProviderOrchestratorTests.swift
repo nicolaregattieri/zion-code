@@ -37,8 +37,78 @@ final class ProviderOrchestratorTests: XCTestCase {
             policy: policy,
             health: health,
             budget: budget,
-            connectivityCheck: { _ in true }
+            connectivityCheck: { _ in true },
+            allowPaidAPI: { true }
         )
+    }
+
+    // MARK: - Paid API guard
+
+    private func makeGuardedOrchestrator(
+        connected: Set<AIProvider>,
+        allowPaid: Bool,
+        health: ProviderHealth = ProviderHealth()
+    ) -> ProviderOrchestrator {
+        var chains: [String: [String]] = [:]
+        chains[AITaskLane.general.rawValue] = [
+            AIProvider.claudeCLI.rawValue,
+            AIProvider.anthropic.rawValue,
+            AIProvider.openai.rawValue,
+            AIProvider.local.rawValue
+        ]
+        return ProviderOrchestrator(
+            policy: RoutingPolicy(chains: chains),
+            health: health,
+            budget: CostBudget(),
+            connectivityCheck: { connected.contains($0) },
+            allowPaidAPI: { allowPaid }
+        )
+    }
+
+    /// Claude CLI busy, local model ready: Auto goes local instead of the paid key.
+    func testPaidGuardPrefersLocalOverAPIKey() async throws {
+        let health = ProviderHealth()
+        await health.markRateLimited(.claudeCLI, retryAfter: 3600)
+        let orchestrator = makeGuardedOrchestrator(
+            connected: [.claudeCLI, .anthropic, .local], allowPaid: false, health: health
+        )
+        let result = await orchestrator.resolve(lane: .general, requested: .auto)
+        XCTAssertEqual(result, .local)
+        let blocked = await orchestrator.lastBlockedPaidProvider
+        XCTAssertEqual(blocked, .anthropic)
+    }
+
+    /// Only API keys set up: the guard does not apply, Auto uses the key.
+    func testPaidGuardIgnoredWhenOnlyAPIKeys() async throws {
+        let orchestrator = makeGuardedOrchestrator(connected: [.anthropic], allowPaid: false)
+        let result = await orchestrator.resolve(lane: .general, requested: .auto)
+        XCTAssertEqual(result, .anthropic)
+        let blocked = await orchestrator.lastBlockedPaidProvider
+        XCTAssertNil(blocked)
+    }
+
+    /// Paid fallback switched on: Auto may use the key after the CLI.
+    func testPaidGuardOffAllowsAPIKey() async throws {
+        let health = ProviderHealth()
+        await health.markRateLimited(.claudeCLI, retryAfter: 3600)
+        let orchestrator = makeGuardedOrchestrator(
+            connected: [.claudeCLI, .anthropic, .local], allowPaid: true, health: health
+        )
+        let result = await orchestrator.resolve(lane: .general, requested: .auto)
+        XCTAssertEqual(result, .anthropic)
+    }
+
+    /// CLI busy, no local, paid off: nothing answers and Auto says the key was held back.
+    func testPaidGuardReportsBlockedKey() async throws {
+        let health = ProviderHealth()
+        await health.markRateLimited(.claudeCLI, retryAfter: 3600)
+        let orchestrator = makeGuardedOrchestrator(
+            connected: [.claudeCLI, .openai], allowPaid: false, health: health
+        )
+        let result = await orchestrator.resolve(lane: .general, requested: .auto)
+        XCTAssertEqual(result, .none)
+        let blocked = await orchestrator.lastBlockedPaidProvider
+        XCTAssertEqual(blocked, .openai)
     }
 
     // MARK: - Tests

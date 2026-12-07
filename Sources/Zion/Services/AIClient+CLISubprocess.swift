@@ -324,9 +324,10 @@ extension AIClient {
             "--output-format", "stream-json",
             "--verbose",
             "--include-partial-messages",
-            "--permission-mode", permissionMode,
-            "--max-budget-usd", "1.00"
+            "--permission-mode", permissionMode
         ]
+        // Spend cap per turn, set in Settings → AI (default $5, or no cap).
+        args += AutoRoutingSettings.cliBudgetArguments(budget: AutoRoutingSettings.cliBudgetUSD())
         // Resume a prior server-side session if we captured one on the previous
         // turn. Skips re-sending the entire conversation context.
         if let sid = resumeSessionID, !sid.isEmpty {
