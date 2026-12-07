@@ -85,6 +85,15 @@ struct FileTreeNodeView: View {
                         .help(item.name)
                         .foregroundStyle(isSelected ? (isDark ? .white : DesignSystem.Colors.info) : (isModified ? pendingColor : .primary))
 
+                    if item.isDirectory, let repoURL = model.repositoryURL,
+                       LocalOnlyFolderStore.shared.isMarked(item.url, in: repoURL) {
+                        Image(systemName: "lock.fill")
+                            .font(DesignSystem.Typography.micro)
+                            .foregroundStyle(DesignSystem.Colors.ai)
+                            .help(L10n("localOnly.tree.help"))
+                            .accessibilityLabel(L10n("localOnly.tree.help"))
+                    }
+
                     if let badge = pendingBadge, !item.isDirectory {
                         Spacer(minLength: 4)
                         Text(badge)
@@ -225,6 +234,18 @@ struct FileTreeNodeView: View {
                 // Find in Folder (directory only, single only)
                 if item.isDirectory && !isMulti {
                     Divider()
+
+                    if let repoURL = model.repositoryURL {
+                        let marked = LocalOnlyFolderStore.shared.isMarked(item.url, in: repoURL)
+                        Button {
+                            LocalOnlyFolderStore.shared.toggle(item.url, in: repoURL)
+                        } label: {
+                            Label(
+                                marked ? L10n("localOnly.menu.unmark") : L10n("localOnly.menu.mark"),
+                                systemImage: marked ? "lock.open" : "lock"
+                            )
+                        }
+                    }
 
                     Button {
                         model.findInFilesScopeRequest = item.url.path

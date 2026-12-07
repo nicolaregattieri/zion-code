@@ -3388,3 +3388,13 @@
 "chat.route.short.claudeCLI" = "Claude";
 "auto.provider.codexCLI" = "Codex";
 "chat.route.short.codexCLI" = "Codex";
+
+/* Só local folders */
+"localOnly.tree.help" = "Só local: os arquivos daqui nunca vão pra modelos na nuvem";
+"localOnly.menu.mark" = "Marcar como só local";
+"localOnly.menu.unmark" = "Tirar de só local";
+"localOnly.thisChat" = "esta conversa";
+"chat.localOnly.needsLocal" = "`%@` é uma pasta só local, então só o modelo local pode responder. Configure ou ligue o modelo local em Ajustes → IA.";
+"chat.localOnly.blocked" = "`%@` é uma pasta só local, então não pode ir pro %@. Troque o chat pra Local ou Auto.";
+"chat.localOnly.codex" = "Este projeto tem pastas só local e o Codex não consegue ficar fora delas. Escolha Claude, Local ou Auto.";
+"chat.route.reason.localOnly" = "Mexe numa pasta só local, então ficou neste Mac";

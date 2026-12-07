@@ -3410,3 +3410,13 @@
 "chat.route.short.claudeCLI" = "Claude";
 "auto.provider.codexCLI" = "Codex";
 "chat.route.short.codexCLI" = "Codex";
+
+/* Só local folders */
+"localOnly.tree.help" = "Solo local: estos archivos nunca van a modelos en la nube";
+"localOnly.menu.mark" = "Marcar como solo local";
+"localOnly.menu.unmark" = "Quitar solo local";
+"localOnly.thisChat" = "esta conversación";
+"chat.localOnly.needsLocal" = "`%@` es una carpeta solo local, así que solo el modelo local puede responder. Configura o inicia el modelo local en Ajustes → IA.";
+"chat.localOnly.blocked" = "`%@` es una carpeta solo local, así que no puede ir a %@. Cambia el chat a Local o Auto.";
+"chat.localOnly.codex" = "Este proyecto tiene carpetas solo local y Codex no puede quedarse fuera de ellas. Elige Claude, Local o Auto.";
+"chat.route.reason.localOnly" = "Toca una carpeta solo local, así que se quedó en este Mac";
