@@ -92,4 +92,29 @@ final class LocalChatErrorsR8Tests: XCTestCase {
         LocalModelActivity.end(at: start.addingTimeInterval(5))
         XCTAssertFalse(LocalModelActivity.isBusy(now: start.addingTimeInterval(10)))
     }
+
+    // MARK: - Header pill follows who answered
+
+    private func row(_ mode: BillingMode, cost: Double = 0) -> ProviderSpendRow {
+        ProviderSpendRow(provider: "x", model: "m", inputTokens: 1, outputTokens: 1,
+                         cacheReadTokens: 0, usdCost: cost, billingMode: mode)
+    }
+
+    func test_spendPill_localAnswerShowsLocal_evenWithSubscriptionUseThisMonth() {
+        XCTAssertEqual(SpendPillMode.resolve(current: .local, rows: [row(.subscription)]), .local)
+    }
+
+    func test_spendPill_cliAnswerShowsSubscription() {
+        XCTAssertEqual(SpendPillMode.resolve(current: .claudeCLI, rows: [row(.local)]), .subscription)
+    }
+
+    func test_spendPill_apiAnswerShowsMonthlyAPITotal() {
+        XCTAssertEqual(SpendPillMode.resolve(current: .anthropic, rows: [row(.api, cost: 1.5), row(.subscription)]), .api(1.5))
+    }
+
+    func test_spendPill_noTurnYet_fallsBackToLedger() {
+        XCTAssertEqual(SpendPillMode.resolve(current: nil, rows: [row(.subscription)]), .subscription)
+        XCTAssertEqual(SpendPillMode.resolve(current: nil, rows: []), .empty)
+        XCTAssertEqual(SpendPillMode.resolve(current: .auto, rows: [row(.local)]), .local)
+    }
 }
