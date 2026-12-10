@@ -36,7 +36,16 @@ enum LocalModelActivity {
         locked { lastActivity = date }
     }
 
-    static var isBusy: Bool { locked { busyCount > 0 } }
+    /// A turn that has shown no sign of life for this long is hung (the
+    /// server stopped answering mid-stream). It no longer pins the model in
+    /// memory, so idle unload can still free it.
+    static let hungTurnAfter: TimeInterval = 30 * 60
+
+    static var isBusy: Bool { isBusy(now: Date()) }
+
+    static func isBusy(now: Date) -> Bool {
+        locked { busyCount > 0 && now.timeIntervalSince(lastActivity) < hungTurnAfter }
+    }
     static var last: Date { locked { lastActivity } }
 
     static func resetForTests() {

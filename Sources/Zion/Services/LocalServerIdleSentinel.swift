@@ -53,6 +53,16 @@ final class LocalServerIdleSentinel {
         startIfNeeded()
     }
 
+    /// Called at app launch. A server that is already up (left from an
+    /// earlier session, or started by hand with a known engine) is watched
+    /// too; before, the watch only began after a local turn, so a model
+    /// loaded at launch stayed in memory forever. The idle clock starts now,
+    /// never in the past, so nothing is unloaded the minute Zion opens.
+    func start() {
+        if LocalModelActivity.last == .distantPast { LocalModelActivity.touch() }
+        startIfNeeded()
+    }
+
     private func startIfNeeded() {
         guard pollTask == nil else { return }
         pollTask = Task { [weak self] in

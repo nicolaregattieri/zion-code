@@ -58,14 +58,24 @@ actor MCPServerProcess {
         }
 
         // Production path: spawn a real subprocess
+        MCPServerProcess.ignoreBrokenPipes()
+        let spec = MCPServerProcess.launchSpec(for: config)
+        // A GUI app starts with a bare PATH (/usr/bin:/bin:…), so `npx`,
+        // `uvx` or `node` from Homebrew were not found and the server died
+        // at once ("MCPProcessError error 1" in the chat banner). Give the
+        // child the same PATH the workspace tools use; the server's own
+        // `env` block still wins.
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = ProcessRunner.toolPATH
+        for (key, value) in config.env { env[key] = value }
+        guard MCPServerProcess.findExecutable(spec.command, path: env["PATH"] ?? "") != nil else {
+            status = .crashed(reason: "command not found: \(spec.command)")
+            throw MCPProcessError.commandNotFound(spec.command)
+        }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = [config.command] + config.args
-        if !config.env.isEmpty {
-            var env = ProcessInfo.processInfo.environment
-            for (key, value) in config.env { env[key] = value }
-            proc.environment = env
-        }
+        proc.arguments = [spec.command] + spec.args
+        proc.environment = env
 
         let stderrPipe = Pipe()
         let stdoutPipe = Pipe()
@@ -148,10 +158,71 @@ actor MCPServerProcess {
             // FileHandle.write(Data) does not throw on macOS (signature is
             // non-throwing). Keep the body without a `do/catch` so the
             // compiler doesn't flag the catch as unreachable.
-            stdin.write(data)
-            stdin.write("\n".data(using: .utf8)!)
+            do {
+                try stdin.write(contentsOf: data + Data("\n".utf8))
+            } catch {
+                pendingResponses.removeValue(forKey: id)
+                continuation.resume(throwing: MCPProcessError.notRunning)
+            }
         }
     }
+
+    /// One-way JSON-RPC notification (no id, no response).
+    func sendNotification(method: String, params: [String: Any] = [:]) {
+        guard let stdin = stdinHandle else { return }
+        var envelope: [String: Any] = ["jsonrpc": "2.0", "method": method]
+        if !params.isEmpty { envelope["params"] = params }
+        guard let data = try? JSONSerialization.data(withJSONObject: envelope) else { return }
+        try? stdin.write(contentsOf: data + Data("\n".utf8))
+    }
+
+    /// Readable reason for a failed launch: the crash reason and the last
+    /// thing the server printed to stderr, instead of "error 1".
+    func failureSummary(for error: Error) -> String {
+        var parts: [String] = []
+        if case .crashed(let reason) = status {
+            parts.append(reason)
+        } else {
+            parts.append(error.localizedDescription)
+        }
+        if let last = stderrRingBuffer.last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+            parts.append(String(last.prefix(160)))
+        }
+        return parts.joined(separator: " — ")
+    }
+
+    // MARK: - Launch helpers
+
+    /// The built-in `zion` entry is seeded as the bare name `zion-mcp`,
+    /// which is not on any PATH: resolve it to the binary inside the app.
+    static func launchSpec(for config: MCPServerConfig) -> (command: String, args: [String]) {
+        if config.id == MCPRegistryStore.builtInSeed.id,
+           config.command == MCPRegistryStore.builtInSeed.command,
+           let resolved = MCPConfigBuilder.resolveBinaryPath() {
+            return (resolved, config.args)
+        }
+        return (config.command, config.args)
+    }
+
+    /// `which` over the given PATH. Absolute and relative paths are
+    /// checked directly.
+    static func findExecutable(_ command: String, path: String) -> String? {
+        let fm = FileManager.default
+        if command.contains("/") {
+            return fm.isExecutableFile(atPath: command) ? command : nil
+        }
+        for dir in path.split(separator: ":") {
+            let candidate = (String(dir) as NSString).appendingPathComponent(command)
+            if fm.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+    }
+
+    /// Writing to the stdin of a server that just exited raises SIGPIPE,
+    /// which would take the whole app down. Ignore it once; the write then
+    /// fails with EPIPE and the request errors out normally.
+    private static let brokenPipeGuard: Void = { _ = signal(SIGPIPE, SIG_IGN) }()
+    static func ignoreBrokenPipes() { _ = brokenPipeGuard }
 
     /// Runs `initialize` + `tools/list` and caches the result on
     /// `advertisedTools`. Idempotent — if tools were already loaded,
@@ -168,6 +239,11 @@ actor MCPServerProcess {
            let instr = initDict["instructions"] as? String,
            !instr.isEmpty {
             serverInstructions = instr
+        }
+        // MCP handshake: the client confirms it got the init result.
+        // Stricter servers ignore requests until they see this.
+        if initResult != nil {
+            sendNotification(method: "notifications/initialized")
         }
         let raw = try await sendRequest(method: "tools/list")
         guard let dict = raw as? [String: Any],
@@ -259,9 +335,20 @@ actor MCPServerProcess {
     }
 }
 
-enum MCPProcessError: Error, Equatable {
+enum MCPProcessError: Error, Equatable, LocalizedError {
     case notRunning
     case terminated
     case malformedResponse
     case serverError(message: String)
+    case commandNotFound(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notRunning: return "server exited before answering"
+        case .terminated: return "server was stopped"
+        case .malformedResponse: return "server sent an unreadable reply"
+        case .serverError(let message): return message
+        case .commandNotFound(let command): return "command not found: \(command)"
+        }
+    }
 }

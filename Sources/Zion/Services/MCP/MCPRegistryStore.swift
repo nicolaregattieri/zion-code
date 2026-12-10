@@ -36,7 +36,7 @@ final class MCPRegistryStore {
     // MARK: - Seed
 
     /// Built-in Zion seed config (the zion-mcp binary co-located with the app).
-    static let builtInSeed: MCPServerConfig = MCPServerConfig(
+    nonisolated static let builtInSeed: MCPServerConfig = MCPServerConfig(
         id: "zion",
         command: "zion-mcp",
         args: [],

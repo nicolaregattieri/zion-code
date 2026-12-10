@@ -65,6 +65,9 @@ final class ChatService {
     @ObservationIgnored var toolApprovalContinuation: CheckedContinuation<Bool, Never>?
     /// Chats where the user chose "Allow for this chat" on a browser step.
     @ObservationIgnored var browserAllowedThreadIDs: Set<UUID> = []
+    /// MCP launch failures already shown this session. The pool retries
+    /// every turn, so without this the same banner came back on each send.
+    @ObservationIgnored var reportedMCPWarmErrors: Set<String> = []
     /// Phase 6 — auto-context hits pre-fetched for the message currently
     /// being composed. Cleared on send (consumed into the request) and
     /// repopulated on each composer-text settle by the auto-injector.
@@ -1153,6 +1156,7 @@ final class ChatService {
     /// thought a tool existed and the dispatch returned `unknownTool`.
     func surfaceMCPWarmErrorsIfAny() async {
         let errs = await MCPClientPool.shared.consumeWarmErrors()
+            .filter { reportedMCPWarmErrors.insert("\($0.serverID)|\($0.message)").inserted }
         guard !errs.isEmpty else { return }
         let summary = errs.map { "\($0.serverID) (\($0.message))" }.joined(separator: " · ")
         showTransientNotice(L10n("chat.mcp.warmFailed", summary), seconds: 6.0)

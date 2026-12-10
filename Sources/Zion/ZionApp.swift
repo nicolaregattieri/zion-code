@@ -302,6 +302,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // configured port. Sweep on launch — only argv matching known
         // Zion-spawned engines are stopped.
         LocalServerLauncher.sweepOrphanedServerOnLaunch()
+        // Watch a local model that is already loaded, so it is freed after
+        // the idle timeout even if no local turn runs this session.
+        LocalServerIdleSentinel.shared.start()
 
         // Hosting credential migrations
         HostingCredentialStore.migrateFromUserDefaults()
