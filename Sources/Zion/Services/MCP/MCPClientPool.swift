@@ -19,6 +19,17 @@ actor MCPClientPool {
     /// server failed to spawn. Cleared at the start of every `warm`.
     private(set) var lastWarmErrors: [(serverID: String, message: String)] = []
 
+    /// Servers that failed to start, keyed by id, with when and how they
+    /// were launched. Warm runs at the start of every tool turn, so a broken
+    /// `npx` server used to hold each local answer for up to 60 s while it
+    /// failed again. Retry only after `retryAfterFailure` or a config change.
+    private var failedLaunches: [String: (at: Date, command: String, args: [String])] = [:]
+    static let retryAfterFailure: TimeInterval = 300
+
+    static func shouldRetryFailedLaunch(failedAt: Date, now: Date) -> Bool {
+        now.timeIntervalSince(failedAt) >= retryAfterFailure
+    }
+
     /// Launches every enabled server in `store`, queries `tools/list`,
     /// and caches the tool→server routing table. Subsequent calls
     /// reuse cached state; pass `forceReload: true` to rebuild from
@@ -28,6 +39,7 @@ actor MCPClientPool {
             for (_, proc) in processes { await proc.terminate() }
             processes.removeAll()
             toolToServer.removeAll()
+            failedLaunches.removeAll()
         }
         let servers = await MainActor.run { store.servers }
         await warmServers(servers, forceReload: false)
@@ -43,6 +55,7 @@ actor MCPClientPool {
             for (_, proc) in processes { await proc.terminate() }
             processes.removeAll()
             toolToServer.removeAll()
+            failedLaunches.removeAll()
         }
         let servers = Self.readServersFromDisk()
         await stopServersNoLongerEnabled(servers)
@@ -81,8 +94,17 @@ actor MCPClientPool {
 
     private func warmServers(_ servers: [MCPServerConfig], forceReload: Bool) async {
         lastWarmErrors.removeAll()
-        for config in servers where !config.disabled {
+        // The built-in `zion` server exposes the same tools the chat already
+        // runs in-process (repo map, symbols, files), and outside the CLI it
+        // has no `--repo` to point at. Launching it here only duplicated
+        // tools or failed; the CLI path still gets it via MCPConfigBuilder.
+        for config in servers where !config.disabled && config.id != MCPRegistryStore.builtInSeed.id {
             if processes[config.id] != nil { continue }
+            if let failed = failedLaunches[config.id],
+               failed.command == config.command, failed.args == config.args,
+               !Self.shouldRetryFailedLaunch(failedAt: failed.at, now: Date()) {
+                continue
+            }
             let proc = MCPServerProcess(config: config)
             do {
                 // Hard cap launch + tools/list at 10 s. Without this a
@@ -95,6 +117,7 @@ actor MCPClientPool {
                     _ = try await proc.loadAdvertisedTools()
                 }
                 let tools = await proc.advertisedTools
+                failedLaunches[config.id] = nil
                 processes[config.id] = proc
                 for tool in tools {
                     // First server claiming a tool name wins; later
@@ -105,8 +128,10 @@ actor MCPClientPool {
                     }
                 }
             } catch {
+                let summary = await proc.failureSummary(for: error)
                 await proc.terminate()
-                lastWarmErrors.append((serverID: config.id, message: error.localizedDescription))
+                lastWarmErrors.append((serverID: config.id, message: summary))
+                failedLaunches[config.id] = (at: Date(), command: config.command, args: config.args)
                 continue
             }
         }

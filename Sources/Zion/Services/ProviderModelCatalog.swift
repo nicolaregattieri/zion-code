@@ -61,6 +61,15 @@ enum ProviderModelCatalog {
         return (try? await AIClient.discoverModels(config: config)) ?? []
     }
 
+    /// `mlx_lm.server` lists every model in the Hugging Face cache, voice
+    /// and embedding models included (the voice feature downloads Whisper
+    /// and Kokoro there). Those can't chat, so keep them out of the picker.
+    nonisolated static func isLikelyChatModel(_ id: String) -> Bool {
+        let lower = id.lowercased()
+        let nonChat = ["whisper", "kokoro", "parakeet", "-tts", "tts-", "embed", "bge-", "-asr", "speech", "voxtral", "silero", "vad"]
+        return !nonChat.contains { lower.contains($0) }
+    }
+
     /// Returns the user's current per-provider selection, or the provider's
     /// recommended default when no preference is stored.
     static func selectedModel(for provider: AIProvider) -> String {

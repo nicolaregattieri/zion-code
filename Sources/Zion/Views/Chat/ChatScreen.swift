@@ -156,7 +156,7 @@ struct ChatScreen: View {
     private var quietMeterStrip: some View {
         HStack(spacing: 8) {
             AgentStepIndicator(agentRuntime: chat.agentRuntime)
-            SpendMeterPill()
+            SpendMeterPill(current: chat.resolvedProvider)
             Spacer(minLength: 0)
             let totalTokens = chat.thread.totalInputTokens + chat.thread.totalOutputTokens
             if totalTokens > 0 {

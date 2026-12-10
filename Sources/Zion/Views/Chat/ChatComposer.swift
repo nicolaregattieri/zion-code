@@ -173,8 +173,19 @@ struct ChatComposer: View {
     /// hot-restart with new config. Fixes the OOM where MLX kept both the
     /// old and the new model resident in RAM during a hot reload.
     private func swapLocalModel(to hint: LocalModelHint) {
+        swapLocalModel(toModelID: hint.modelID)
+    }
+
+    /// The local chat always talks to `LocalLLMConfig.modelName`, so the
+    /// model chip has to change that (and restart the server), not just a
+    /// label. Before, picking Qwen3.5 in the chip kept Qwen2.5 loaded and
+    /// answering while the chip said Qwen3.5.
+    private func swapLocalModel(toModelID modelID: String) {
+        selectedModelID = modelID
+        ProviderModelCatalog.setSelectedModel(modelID, for: .local)
         var cfg = AIClient.loadLocalConfig() ?? LocalLLMConfig()
-        cfg.modelName = hint.modelID
+        guard cfg.modelName != modelID else { return }
+        cfg.modelName = modelID
         AIClient.saveLocalConfig(cfg)
         // Picking a model from the menu is an explicit opt-in to use local
         // again — clear the session suppression that Disconnect set so Smart
@@ -199,14 +210,19 @@ struct ChatComposer: View {
         availableModels = static_
         selectedModelID = ProviderModelCatalog.selectedModel(for: selectedProvider)
         if selectedProvider == .local {
+            // Show the model the server actually runs, never a stale pick.
+            let running = AIClient.loadLocalConfig()?.modelName ?? ""
+            if !running.isEmpty {
+                selectedModelID = running
+                ProviderModelCatalog.setSelectedModel(running, for: .local)
+            }
             Task {
                 let discovered = await ProviderModelCatalog.discoverLocalModels()
+                    .filter(ProviderModelCatalog.isLikelyChatModel)
                 await MainActor.run {
-                    availableModels = discovered
-                    if !discovered.isEmpty, !discovered.contains(selectedModelID) {
-                        selectedModelID = discovered.first ?? selectedModelID
-                        ProviderModelCatalog.setSelectedModel(selectedModelID, for: .local)
-                    }
+                    var list = discovered
+                    if !running.isEmpty, !list.contains(running) { list.insert(running, at: 0) }
+                    availableModels = list
                 }
             }
         }
@@ -219,8 +235,12 @@ struct ChatComposer: View {
             } else {
                 ForEach(availableModels, id: \.self) { model in
                     Button {
-                        selectedModelID = model
-                        ProviderModelCatalog.setSelectedModel(model, for: selectedProvider)
+                        if selectedProvider == .local {
+                            swapLocalModel(toModelID: model)
+                        } else {
+                            selectedModelID = model
+                            ProviderModelCatalog.setSelectedModel(model, for: selectedProvider)
+                        }
                     } label: {
                         HStack {
                             Text(model)
@@ -233,7 +253,7 @@ struct ChatComposer: View {
             }
         } label: {
             HStack(spacing: DesignSystem.Spacing.iconInlineGap) {
-                Image(systemName: "brain")
+                Image(systemName: swapInFlight ? "arrow.triangle.2.circlepath" : "brain")
                     .font(DesignSystem.Typography.label)
                 Text(selectedModelID.isEmpty ? L10n("chat.composer.model.empty") : selectedModelID)
                     .font(DesignSystem.Typography.labelMedium)
