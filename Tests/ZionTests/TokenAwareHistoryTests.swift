@@ -50,4 +50,30 @@ final class TokenAwareHistoryTests: XCTestCase {
         let kept = ChatService.windowedHistory(msgs, available: 3000)
         XCTAssertLessThanOrEqual(kept.count, 4, "Got \(kept.count) messages")
     }
+
+    // MARK: - Dead assistant turns stay out of the prompt
+
+    func test_windowedHistory_drops_refusals_and_empty_answers() {
+        let msgs = [
+            msg("can you use mcps?"),
+            msg("I'm sorry, but I can't assist with that request.", role: .assistant),
+            msg("oi"),
+            msg("", role: .assistant),
+            msg("vc tem mcp?"),
+            msg("Sim, o context-mode está instalado.", role: .assistant),
+        ]
+        let kept = ChatService.windowedHistory(msgs, available: 10_000)
+        XCTAssertEqual(kept.map(\.content), ["can you use mcps?", "oi", "vc tem mcp?", "Sim, o context-mode está instalado."])
+    }
+
+    func test_cannedRefusal_only_matches_a_bare_refusal() {
+        XCTAssertTrue(ChatService.isCannedRefusal("I\u{2019}m sorry, but I can\u{2019}t assist with that request."))
+        XCTAssertTrue(ChatService.isCannedRefusal("I'm sorry, but I can"))
+        XCTAssertFalse(ChatService.isCannedRefusal("I'm sorry, but I can't find that file. " + String(repeating: "Here is what I found instead. ", count: 10)))
+        XCTAssertFalse(ChatService.isCannedRefusal("Sim, posso."))
+    }
+
+    func test_user_messages_are_never_dropped() {
+        XCTAssertFalse(ChatService.isDeadAssistantTurn(msg("I'm sorry, but I can't assist with that request.")))
+    }
 }
