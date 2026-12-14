@@ -45,6 +45,18 @@ fi
 export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT_DIR/.build/module-cache"
 export CLANG_MODULE_CACHE_PATH="$ROOT_DIR/.build/clang-module-cache"
 
+# Release notes come from one hand-written file per version, never from
+# commit subjects (those mix languages and carry internal detail). Write it
+# in English, only what changes for someone who downloads the app. See
+# docs/RELEASE.md.
+SCRIPT_VERSION=$(grep -A1 '<key>CFBundleShortVersionString</key>' scripts/make-app.sh | grep -o '<string>[^<]*' | sed 's/<string>//')
+RELEASE_NOTES_FILE="$ROOT_DIR/docs/release-notes/$SCRIPT_VERSION.md"
+if [ "${1:-}" = "upload" ] && [ ! -s "$RELEASE_NOTES_FILE" ]; then
+    echo "ERROR: missing release notes: docs/release-notes/$SCRIPT_VERSION.md"
+    echo "Add it in the version bump PR (English, user-facing changes only)."
+    exit 1
+fi
+
 DIST_DIR="$ROOT_DIR/dist"
 APP_PATH="$DIST_DIR/Zion.app"
 ZIP_PATH="$DIST_DIR/Zion.zip"
@@ -191,13 +203,14 @@ echo ""
 echo "=== Step 6/6: Generating appcast.xml ==="
 PUB_DATE=$(date -u +"%a, %d %b %Y %H:%M:%S %z")
 
-# Build release notes HTML from commits since last tag
-PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+# Release notes HTML for the Sparkle update window, from the notes file.
 RELEASE_NOTES_HTML=""
-if [ -n "$PREV_TAG" ]; then
-    COMMIT_ITEMS=$(git log --pretty=format:"<li>%s</li>" "$PREV_TAG..HEAD" --no-merges 2>/dev/null || echo "")
-    if [ -n "$COMMIT_ITEMS" ]; then
-        RELEASE_NOTES_HTML="<h3>Zion $VERSION</h3><ul>$COMMIT_ITEMS</ul>"
+if [ -s "$RELEASE_NOTES_FILE" ]; then
+    NOTE_ITEMS=$(sed -n 's/^[-*] //p' "$RELEASE_NOTES_FILE" \
+        | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/^/<li>/' -e 's/$/<\/li>/' \
+        | tr -d '\n')
+    if [ -n "$NOTE_ITEMS" ]; then
+        RELEASE_NOTES_HTML="<h3>Zion $VERSION</h3><ul>$NOTE_ITEMS</ul>"
     fi
 fi
 
@@ -254,19 +267,13 @@ if [ "${1:-}" = "upload" ]; then
         exit 1
     fi
 
-    # Build "What's Changed" from commits since last tag.
-    # Works for both PRs and direct commits to master — nothing gets lost.
+    # GitHub release body: the notes file, plus the compare link.
     PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-    NOTES_BODY=""
+    NOTES_BODY="$(cat "$RELEASE_NOTES_FILE")"
     if [ -n "$PREV_TAG" ]; then
-        COMMIT_LOG=$(git log --pretty=format:"* %s" "$PREV_TAG..HEAD" --no-merges 2>/dev/null || echo "")
-        if [ -n "$COMMIT_LOG" ]; then
-            NOTES_BODY="## What's Changed
-
-$COMMIT_LOG
+        NOTES_BODY="$NOTES_BODY
 
 **Full Changelog**: https://github.com/$GITHUB_REPO/compare/$PREV_TAG...$TAG"
-        fi
     fi
 
     if gh release view "$TAG" --repo "$GITHUB_REPO" &>/dev/null; then
