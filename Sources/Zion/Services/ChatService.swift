@@ -256,13 +256,36 @@ final class ChatService {
         var kept: [ChatMessage] = []
         var acc = 0
         let cap = max(0, available - perMessageReserveTokens)
-        for msg in messages.reversed() {
+        for msg in messages.reversed() where !isDeadAssistantTurn(msg) {
             let toks = TokenEstimator.estimate(msg.content, kind: .code)
             if acc + toks > cap { break }
             kept.insert(msg, at: 0)
             acc += toks
         }
         return kept
+    }
+
+    /// Assistant turns that must not go back to the model as history: empty
+    /// answers (cancelled or failed turns) and canned refusals. A local model
+    /// that sees its own "I'm sorry, but I can't assist with that request."
+    /// a few times in the history repeats it for every new question, even
+    /// "do you have MCP?" (reproduced with Qwen2.5-Coder-14B on a real thread:
+    /// refuses with those turns in the history, answers without them).
+    nonisolated static func isDeadAssistantTurn(_ message: ChatMessage) -> Bool {
+        guard message.role == .assistant else { return false }
+        let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || isCannedRefusal(text)
+    }
+
+    nonisolated static func isCannedRefusal(_ text: String) -> Bool {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .lowercased()
+        // Only a short reply that IS the refusal; a long answer that merely
+        // starts with an apology stays.
+        guard normalized.count <= Constants.Limits.cannedRefusalMaxLength else { return false }
+        return normalized.hasPrefix("i'm sorry, but i can") || normalized.hasPrefix("i'm sorry, i can't")
+            || normalized.hasPrefix("sorry, i can't")
     }
 
     /// Returns true when the conversation token estimate exceeds 75% of the budget,

@@ -404,8 +404,8 @@ struct ChatScreen: View {
                 guidanceCandidates = scan.candidates
                 guidanceDecisionMade = ProjectGuidanceImporter.shared.hasDecided(for: repo)
             }
-            // Load the local model now so the first answer doesn't wait.
-            prewarmLocal()
+            // No prewarm here: just opening Zion Talks must not load a
+            // multi-GB model (and spin the fans). The first keystroke does.
         }
         .onDisappear {
             memoryMonitor.stop()

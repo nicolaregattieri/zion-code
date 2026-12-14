@@ -93,7 +93,7 @@ final class LocalModelWarmup {
 
     private init() {}
 
-    /// Whether opening Zion Talks or typing should load the local model.
+    /// Whether typing (or picking Local) should load the local model.
     /// Local picked: yes. Auto: only when the user said "always start it",
     /// or when there's no internet and local is all that's left.
     nonisolated static func shouldPrewarm(
@@ -115,7 +115,7 @@ final class LocalModelWarmup {
         }
     }
 
-    /// Called when Zion Talks opens or the user starts typing. Cheap when
+    /// Called when the user starts typing or picks a provider. Cheap when
     /// the model is already up, and at most once every 20 seconds.
     func prewarmIfUseful(provider: AIProvider, suppressed: Bool) {
         let config = AIClient.loadLocalConfig()

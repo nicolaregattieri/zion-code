@@ -255,6 +255,9 @@ enum Constants {
     }
 
     enum Limits {
+        /// Longest reply still treated as a bare "I'm sorry, but I can't..." refusal
+        /// (kept out of the history sent back to the model).
+        static let cannedRefusalMaxLength = 120
         /// Maximum recent repositories shown in sidebar and persisted
         static let maxRecentRepositories = 5
         /// Maximum reflog entries to display

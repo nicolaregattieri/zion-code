@@ -203,7 +203,7 @@ actor LocalServerLauncher {
     }
 
     /// Stops a running local server by looking up which process is listening on
-    /// the configured port (via `lsof -ti :<port>`) and sending SIGTERM.
+    /// the configured port (`listenerPIDs`, never Zion itself) and sending SIGTERM.
     /// Falls back to SIGKILL after a 2 s grace period if the process refuses
     /// to exit. We do NOT rely on a persisted PID — the process may have died
     /// and the OS may have recycled the id, so port lookup is the source of
@@ -218,30 +218,10 @@ actor LocalServerLauncher {
             return .failed("Could not parse port from server URL")
         }
 
-        let lsof = URL(fileURLWithPath: "/usr/sbin/lsof")
-        guard FileManager.default.isExecutableFile(atPath: lsof.path) else {
-            return .failed("lsof not found at /usr/sbin/lsof")
+        guard FileManager.default.isExecutableFile(atPath: Self.lsofPath) else {
+            return .failed("lsof not found at \(Self.lsofPath)")
         }
-
-        let lsofProcess = Process()
-        lsofProcess.executableURL = lsof
-        lsofProcess.arguments = ["-ti", ":\(port)"]
-        let stdoutPipe = Pipe()
-        lsofProcess.standardOutput = stdoutPipe
-        lsofProcess.standardError = FileHandle.nullDevice
-
-        do {
-            try lsofProcess.run()
-            lsofProcess.waitUntilExit()
-        } catch {
-            return .failed("lsof failed: \(error.localizedDescription)")
-        }
-
-        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let text = String(data: data, encoding: .utf8) ?? ""
-        let pids = text
-            .split(whereSeparator: { $0.isNewline })
-            .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+        let pids = Self.listenerPIDs(port: port)
 
         guard let pid = pids.first else { return .noOwnerProcess }
 
@@ -289,6 +269,44 @@ actor LocalServerLauncher {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    // MARK: - Listener lookup
+
+    static let lsofPath = "/usr/sbin/lsof"
+
+    /// PIDs of the processes LISTENING on `port`, never Zion itself.
+    ///
+    /// A bare `lsof -ti :<port>` also lists every process with a connection
+    /// open to the port, Zion included (the health probe and the chat keep a
+    /// keep-alive socket to the server). Zion starts before the server, so its
+    /// lower PID came first: Disconnect sent SIGTERM to Zion and closed the
+    /// app, and idle unload saw "not a known engine" and left the model in
+    /// memory.
+    static func listenerPIDs(port: Int) -> [Int32] {
+        guard FileManager.default.isExecutableFile(atPath: lsofPath) else { return [] }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: lsofPath)
+        process.arguments = lsofListenArguments(port: port)
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch { return [] }
+        let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        return parseListenerPIDs(text, excluding: getpid())
+    }
+
+    static func lsofListenArguments(port: Int) -> [String] {
+        ["-nP", "-ti", "tcp:\(port)", "-sTCP:LISTEN"]
+    }
+
+    static func parseListenerPIDs(_ text: String, excluding ownPID: Int32) -> [Int32] {
+        text.split(whereSeparator: { $0.isNewline })
+            .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+            .filter { $0 != ownPID }
+    }
+
     // MARK: - Orphan sweep (launch)
 
     /// Best-effort SIGTERM of a local LLM server that survived a previous
@@ -305,45 +323,12 @@ actor LocalServerLauncher {
         guard let config = AIClient.loadLocalConfig(),
               let port = URL(string: config.serverURL)?.port else { return }
 
-        let lsof = "/usr/sbin/lsof"
-        let ps = "/bin/ps"
-        guard FileManager.default.isExecutableFile(atPath: lsof),
-              FileManager.default.isExecutableFile(atPath: ps) else { return }
-
-        // 1. Resolve the listening PID.
-        let lsofProc = Process()
-        lsofProc.executableURL = URL(fileURLWithPath: lsof)
-        lsofProc.arguments = ["-ti", ":\(port)"]
-        let lsofPipe = Pipe()
-        lsofProc.standardOutput = lsofPipe
-        lsofProc.standardError = FileHandle.nullDevice
-        do {
-            try lsofProc.run()
-            lsofProc.waitUntilExit()
-        } catch { return }
-
-        let pidsText = String(data: lsofPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        let pids = pidsText
-            .split(whereSeparator: { $0.isNewline })
-            .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+        let pids = listenerPIDs(port: port)
         guard let pid = pids.first else { return }
 
         // 2. Inspect the argv of that PID. Only kill known Zion engines.
-        let psProc = Process()
-        psProc.executableURL = URL(fileURLWithPath: ps)
-        psProc.arguments = ["-p", String(pid), "-o", "command="]
-        let psPipe = Pipe()
-        psProc.standardOutput = psPipe
-        psProc.standardError = FileHandle.nullDevice
-        do {
-            try psProc.run()
-            psProc.waitUntilExit()
-        } catch { return }
-
-        let cmd = String(data: psPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let known = ["mlx_lm.server", "ollama serve", "llama-server", "lms server"]
-        guard known.contains(where: { cmd.contains($0) }) else { return }
+        let cmd = commandLine(pid: pid) ?? ""
+        guard isKnownEngine(command: cmd) else { return }
 
         DiagnosticLogger.shared.log(
             .info,
@@ -365,25 +350,7 @@ actor LocalServerLauncher {
         guard let config = AIClient.loadLocalConfig(),
               let port = URL(string: config.serverURL)?.port else { return }
 
-        let lsof = "/usr/sbin/lsof"
-        guard FileManager.default.isExecutableFile(atPath: lsof) else { return }
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: lsof)
-        process.arguments = ["-ti", ":\(port)"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch { return }
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8) else { return }
-        let pids = text
-            .split(whereSeparator: { $0.isNewline })
-            .compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+        let pids = listenerPIDs(port: port)
         for pid in pids {
             Darwin.kill(pid, SIGTERM)
         }
