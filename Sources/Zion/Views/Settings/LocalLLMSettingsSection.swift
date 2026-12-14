@@ -191,6 +191,7 @@ struct LocalLLMSettingsSection: View {
             Text(L10n("settings.ai.local.engine.lmStudio")).tag(LocalEngineKind.lmStudio)
             Text(L10n("settings.ai.local.engine.custom")).tag(LocalEngineKind.custom)
         }
+        .onChange(of: config.engineKind) { config.applyEngineDefaults() }
     }
 
     private var autoStartRow: some View {

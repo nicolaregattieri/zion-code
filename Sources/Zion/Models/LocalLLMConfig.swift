@@ -13,6 +13,23 @@ struct LocalLLMConfig: Codable, Equatable {
     /// if the endpoint is unreachable. When false, behaviour is unchanged.
     var autoStartEnabled: Bool = true
 
+    /// Default model for MLX (mlx_lm.server). Picked on 2026-12-06 after a
+    /// side-by-side on Apple Silicon: 42-47 tok/s and correct tool calls.
+    static let recommendedMLXModel = "mlx-community/Qwen3.6-35B-A3B-4bit-DWQ"
+    /// Default model for Ollama (its own tag format).
+    static let defaultOllamaModel = "qwen3-coder:30b"
+
+    /// Switching the engine to MLX with the Ollama tag (or nothing) still in
+    /// the model field would ask mlx_lm for a model it can't find: use the
+    /// recommended MLX model instead. A model the user typed is kept.
+    mutating func applyEngineDefaults() {
+        guard engineKind == .mlx else { return }
+        let trimmed = modelName.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty || trimmed == Self.defaultOllamaModel {
+            modelName = Self.recommendedMLXModel
+        }
+    }
+
     var endpointURL: URL? {
         URL(string: serverURL)
     }

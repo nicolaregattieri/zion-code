@@ -56,3 +56,24 @@ final class LocalLLMConfigTests: XCTestCase {
         XCTAssertNil(config.endpointURL)
     }
 }
+
+final class LocalLLMConfigEngineDefaultsTests: XCTestCase {
+    func testMLXGetsRecommendedModelInsteadOfOllamaTag() {
+        var config = LocalLLMConfig()
+        config.engineKind = .mlx
+        config.applyEngineDefaults()
+        XCTAssertEqual(config.modelName, "mlx-community/Qwen3.6-35B-A3B-4bit-DWQ")
+    }
+
+    func testMLXKeepsModelTheUserChose() {
+        var config = LocalLLMConfig(modelName: "mlx-community/Qwen2.5-Coder-14B-Instruct-4bit", engineKind: .mlx)
+        config.applyEngineDefaults()
+        XCTAssertEqual(config.modelName, "mlx-community/Qwen2.5-Coder-14B-Instruct-4bit")
+    }
+
+    func testOllamaUntouched() {
+        var config = LocalLLMConfig()
+        config.applyEngineDefaults()
+        XCTAssertEqual(config.modelName, LocalLLMConfig.defaultOllamaModel)
+    }
+}
