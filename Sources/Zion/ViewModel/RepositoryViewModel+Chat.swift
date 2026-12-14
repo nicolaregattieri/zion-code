@@ -95,7 +95,11 @@ extension RepositoryViewModel {
         _chatService?.stop()
         _chatService = nil
         // Phase 5c — drop the per-repo RAG locator so the next
-        // openRepository can bootstrap fresh.
+        // openRepository can bootstrap fresh. Stop the previous repo's
+        // cold index so two indexers never run at once.
+        if let previousIndexer = RAGIndexerLocator.shared {
+            Task { await previousIndexer.cancel() }
+        }
         RAGQueryServiceLocator.shared = nil
         RAGIndexerLocator.shared = nil
         RAGIndexerLocator.repoURL = nil

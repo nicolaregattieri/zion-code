@@ -49,17 +49,32 @@ actor RAGIndexer {
             return 0
         }
 
+        // Clean up stores written by builds that re-inserted the whole
+        // repository on every run, then load what is already indexed so
+        // only new or changed files are chunked and embedded.
+        if let removed = try? await store.removeDuplicateChunks(), removed > 0 {
+            await DiagnosticLogger.shared.log(.info, "rag.index.dedup removed=\(removed)")
+        }
+        let indexed = (try? await store.indexedFiles()) ?? [:]
+
         let allFiles = Self.enumerateRepoFiles(at: repoURL)
         progress.totalFiles = allFiles.count
+        let rootPath = repoURL.resolvingSymlinksInPath().path
 
         var totalChunks = 0
         var pendingChunks: [RAGChunk] = []
         var pendingTexts: [String] = []
+        var seenPaths: Set<String> = []
 
         for url in allFiles {
             if cancelled { break }
-            let relative = url.path
-                .replacingOccurrences(of: repoURL.path + "/", with: "")
+            let relative = Self.relativePath(of: url, under: rootPath)
+            seenPaths.insert(relative)
+            let existing = indexed[relative]
+            if let existing, Self.isUnmodified(url, since: existing.indexedAt) {
+                progress.filesScanned += 1
+                continue
+            }
             let language = Self.guessLanguage(for: url)
             let chunks: [RAGChunk]
             do {
@@ -83,6 +98,16 @@ actor RAGIndexer {
                     content: chunk.content
                 )
             }
+            if let existing {
+                // Touched but unchanged (checkout, save without edits):
+                // record the new time and keep the stored vectors.
+                if Set(rebound.map(\.contentSHA)) == existing.chunkSHAs {
+                    try? await store.touchPath(relative)
+                    progress.filesScanned += 1
+                    continue
+                }
+                try await store.deleteByPath(relative)
+            }
             pendingChunks.append(contentsOf: rebound)
             pendingTexts.append(contentsOf: rebound.map { $0.content ?? "" })
 
@@ -101,8 +126,32 @@ actor RAGIndexer {
         if !pendingChunks.isEmpty {
             try await flushBatch(&pendingChunks, &pendingTexts)
         }
+        // Drop files that were deleted or became ignored since the last
+        // run. Skipped after a cancel, when the scan is incomplete.
+        if !cancelled {
+            for stale in Set(indexed.keys).subtracting(seenPaths) {
+                try? await store.deleteByPath(stale)
+            }
+        }
         progress.done = true
         return progress.chunksIndexed
+    }
+
+    /// Repo-relative path of `url`, the key rows are stored under.
+    /// Resolves symlinks so `/tmp/repo` and `/private/tmp/repo` agree.
+    static func relativePath(of url: URL, under rootPath: String) -> String {
+        let path = url.resolvingSymlinksInPath().path
+        let prefix = rootPath + "/"
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+    }
+
+    /// True when the file has not been modified since `indexedAt` (Unix
+    /// seconds). A modification in the same second counts as modified,
+    /// so the caller falls back to comparing chunk hashes.
+    static func isUnmodified(_ url: URL, since indexedAt: Int) -> Bool {
+        guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate else { return false }
+        return modified.timeIntervalSince1970 < Double(indexedAt)
     }
 
     /// Phase 5f — incremental delta. For each path in `paths` that
