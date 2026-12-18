@@ -2063,7 +2063,7 @@
 "speech.engine.gemini" = "Google Gemini (Grátis)";
 "speech.engine.whisper" = "OpenAI Whisper";
 "speech.engine.local" = "Neste Mac (grátis, privado)";
-"speech.recovery.localNotInstalled" = "O ditado neste Mac precisa do mlx-audio. Instale pelo Terminal com: %@";
+"speech.recovery.localNotInstalled" = "O ditado neste Mac precisa do mlx-audio. Clique em Instalar em Ajustes > Terminal ou Ajustes > Zion Talks > Voz. Pelo Terminal: %@";
 "speech.recovery.localFailed" = "O ditado neste Mac falhou. Na primeira vez o modelo baixa e pode levar alguns minutos. Tente de novo ou use Apple Speech.";
 "dictation.local.preset.whisper.note" = "melhor em português";
 "dictation.local.preset.parakeet.note" = "mais rápido, 25 línguas europeias";
@@ -3326,9 +3326,29 @@
 "voice.settings.speed" = "Velocidade";
 "voice.settings.test" = "Testar voz";
 "voice.settings.mlx.found" = "mlx-audio encontrado em %@";
-"voice.settings.mlx.missing" = "mlx-audio não encontrado. Instale pelo Terminal (fica fora do Python do sistema) ou digite abaixo onde ele está.";
+"voice.settings.mlx.missing" = "A voz e o ditado neste Mac usam o mlx-audio, que ainda não está instalado.";
 "voice.settings.mlx.path" = "Caminho do mlx_audio.server ou da pasta dele (opcional)";
 "voice.settings.mlx.offline" = "Na primeira vez que um modelo fala, ele baixa do Hugging Face. Depois funciona offline. O Zion desliga o servidor de voz depois de 10 minutos sem falar.";
+"voice.install.button" = "Instalar";
+"voice.install.caption" = "Instala sozinho, sem pedir senha e fora do Python do sistema.";
+"voice.install.copyInstead" = "Prefiro pelo Terminal: copiar o comando";
+"voice.install.copied" = "Comando copiado. Cole no Terminal.";
+"voice.install.step.uv" = "Instalando o uv (o instalador do mlx-audio)…";
+"voice.install.step.mlx" = "Instalando o mlx-audio… pode levar alguns minutos.";
+"voice.install.failed" = "Não deu para instalar. O que apareceu:";
+"voice.install.retry" = "Tentar de novo";
+"voice.install.error.uv" = "O uv não ficou disponível. Confira a internet e tente de novo.";
+"voice.install.error.mlx" = "O mlx-audio não apareceu depois da instalação.";
+"voice.install.chip" = "Instalar mlx-audio…";
+"voice.install.chip.running" = "Instalando mlx-audio…";
+"voice.model.ready" = "%@ baixado. Funciona offline.";
+"voice.model.missing" = "%@ ainda não foi baixado. Ele baixa no primeiro uso, ou agora.";
+"voice.model.download" = "Baixar agora";
+"voice.model.downloading" = "Baixando %@: %@ de %@";
+"voice.model.downloadingUnknown" = "Baixando %@: %@";
+"voice.model.failed" = "Não deu para baixar %@. O que apareceu:";
+"voice.model.error.noPython" = "Não achei o Python do mlx-audio. Reinstale pelo botão Instalar.";
+"voice.model.error.unknown" = "O download parou sem dizer por quê. Confira a internet e tente de novo.";
 
 /* Local model: load ahead, unload when idle */
 "chat.local.loading" = "Carregando o modelo local…";
