@@ -18,6 +18,15 @@ enum RAGStoreError: Error, Equatable {
     case embeddingDimMismatch(expected: Int, got: Int)
 }
 
+// MARK: - RAGIndexedFile
+
+/// What the store holds for one file: the content hashes of its chunks
+/// and when the oldest of them was written (Unix seconds).
+struct RAGIndexedFile: Equatable, Sendable {
+    var chunkSHAs: Set<String>
+    var indexedAt: Int
+}
+
 // MARK: - RAGStore
 
 /// Per-repository SQLite store. Phase 5b implementation: system SQLite3
@@ -173,7 +182,75 @@ actor RAGStore {
         }
     }
 
+    /// Marks every row of `path` as indexed now. The cold index calls it
+    /// when a file's mtime moved but its chunks did not change, so the
+    /// next launch skips the file without re-chunking it.
+    func touchPath(_ path: String) throws {
+        try openAndMigrate()
+        let now = Int(Date().timeIntervalSince1970)
+        try execBound("UPDATE documents SET indexed_at = ? WHERE path = ?;") { stmt in
+            sqlite3_bind_int(stmt, 1, Int32(now))
+            sqlite3_bind_text(stmt, 2, path, -1, Self.SQLITE_TRANSIENT)
+        }
+    }
+
+    /// Removes duplicate copies of the same chunk (same path, line range
+    /// and content hash), keeping the oldest row. Builds before 2.1.24
+    /// re-inserted the whole repository on every chat start, so a store
+    /// could hold dozens of copies of each chunk. Compacts the file when
+    /// anything was removed. Returns the number of rows removed.
+    @discardableResult
+    func removeDuplicateChunks() throws -> Int {
+        try openAndMigrate()
+        let before = try chunkCount()
+        let keep = """
+            SELECT MIN(id) FROM documents
+            GROUP BY path, chunk_start_ln, chunk_end_ln, content_sha
+            """
+        try exec("BEGIN IMMEDIATE;")
+        do {
+            try exec("DELETE FROM documents_fts WHERE rowid NOT IN (\(keep));")
+            try exec("DELETE FROM vectors WHERE document_id NOT IN (\(keep));")
+            try exec("DELETE FROM documents WHERE id NOT IN (\(keep));")
+            try exec("COMMIT;")
+        } catch {
+            try? exec("ROLLBACK;")
+            throw error
+        }
+        let removed = before - (try chunkCount())
+        if removed > 0 {
+            try exec("VACUUM;")
+            try exec("PRAGMA wal_checkpoint(TRUNCATE);")
+        }
+        return removed
+    }
+
     // MARK: - Reads
+
+    /// What the store already holds for each file: the content hashes of
+    /// its chunks and the oldest `indexed_at` among them. The cold index
+    /// compares this with the files on disk to embed only what changed.
+    func indexedFiles() throws -> [String: RAGIndexedFile] {
+        try openAndMigrate()
+        var stmt: OpaquePointer? = nil
+        let sql = "SELECT path, content_sha, indexed_at FROM documents;"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw RAGStoreError.queryFailed("prepare failed for \(sql)")
+        }
+        defer { sqlite3_finalize(stmt) }
+        var files: [String: RAGIndexedFile] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            guard let pathC = sqlite3_column_text(stmt, 0),
+                  let shaC = sqlite3_column_text(stmt, 1) else { continue }
+            let path = String(cString: pathC)
+            let indexedAt = Int(sqlite3_column_int64(stmt, 2))
+            var entry = files[path] ?? RAGIndexedFile(chunkSHAs: [], indexedAt: indexedAt)
+            entry.chunkSHAs.insert(String(cString: shaC))
+            entry.indexedAt = min(entry.indexedAt, indexedAt)
+            files[path] = entry
+        }
+        return files
+    }
 
     func chunkCount() throws -> Int {
         try openAndMigrate()
