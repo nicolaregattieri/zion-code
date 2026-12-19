@@ -170,9 +170,18 @@ struct ChatPreflightChipRow: View {
             }
             Divider()
             if !mlxInstalled {
-                Button(L10n("voice.copyInstall")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(MLXAudioServer.installCommand, forType: .string)
+                if MLXAudioInstaller.shared.isInstalling {
+                    Button(L10n("voice.install.chip.running")) {}
+                        .disabled(true)
+                } else {
+                    // Starts the install and opens Settings, where the progress shows.
+                    Button(L10n("voice.install.chip")) {
+                        MLXAudioInstaller.shared.install(thenDownload: MLXAudioInstaller.modelsInUse())
+                        openSettings()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                            NotificationCenter.default.post(name: .openZionTalksSettings, object: nil)
+                        }
+                    }
                 }
             }
             Button(L10n("voice.moreOptions")) {

@@ -13,6 +13,8 @@ struct VoiceSettingsSection: View {
     @AppStorage(VoiceSettings.rateKey) private var rate: Double = 1.0
     @AppStorage(VoiceSettings.autoReadKey) private var autoRead: Bool = false
     @AppStorage(VoiceSettings.mlxServerPathKey) private var serverPath: String = ""
+    @AppStorage(UserDefaultsKeys.Speech.engine) private var dictationEngineRaw: String = SpeechRecognitionService.Engine.apple.rawValue
+    @AppStorage(LocalDictationSettings.presetKey) private var dictationPresetID: String = LocalDictationSettings.presets[0].id
 
     private var provider: VoiceSettings.Provider {
         VoiceSettings.Provider(rawValue: providerRaw) ?? .system
@@ -104,9 +106,20 @@ struct VoiceSettingsSection: View {
         }
     }
 
+    /// The voice model, plus the dictation model when dictation also runs
+    /// here: the dictation rows below hide their own install line then.
+    private var mlxModels: [String] {
+        var models = [VoiceSettings.mlxModelID]
+        if SpeechEngineSupport.effectiveEngine(storedValue: dictationEngineRaw) == .local {
+            let preset = LocalDictationSettings.presets.first { $0.id == dictationPresetID } ?? LocalDictationSettings.presets[0]
+            models.append(preset.modelID)
+        }
+        return models
+    }
+
     @ViewBuilder
     private var mlxStatus: some View {
-        MLXAudioInstallHint()
+        MLXAudioInstallHint(models: mlxModels)
         TextField(L10n("voice.settings.mlx.path"), text: $serverPath)
             .textFieldStyle(.roundedBorder)
         Text(L10n("voice.settings.mlx.offline"))
